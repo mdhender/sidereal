@@ -9,6 +9,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/handlers/about"
+	"app/handlers/admindashboard"
 	"app/handlers/adminusers"
 	"app/handlers/dashboard"
 	"app/handlers/games"
@@ -50,6 +51,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Patch("/games/{game}/users/{user}", gameusers.Update).Name("games.users.update")
 		route.Delete("/games/{game}/users/{user}", gameusers.Destroy).Name("games.users.destroy")
 
+		route.Get("/admin", admindashboard.Show).Name("admin.show")
 		route.Get("/admin/users", adminusers.Index).Name("admin.users.index")
 		route.Patch("/admin/users/{user}", adminusers.Update).Name("admin.users.update")
 		route.Post("/admin/users/{user}/impersonate", impersonations.Store).Name("admin.users.impersonate")

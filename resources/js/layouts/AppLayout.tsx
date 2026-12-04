@@ -1,13 +1,20 @@
 import {
+    ArchiveBoxIcon,
     ArrowRightEndOnRectangleIcon,
     ArrowRightStartOnRectangleIcon,
     ChevronUpIcon,
+    ClipboardDocumentListIcon,
+    Cog6ToothIcon,
     EnvelopeIcon,
     GlobeAltIcon,
     HomeIcon,
     InformationCircleIcon,
+    KeyIcon,
+    QueueListIcon,
     RocketLaunchIcon,
+    ShieldCheckIcon,
     SparklesIcon,
+    Squares2X2Icon,
     UsersIcon,
 } from '@heroicons/react/16/solid';
 import { router, usePage } from '@inertiajs/react';
@@ -145,9 +152,13 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                         {auth.can.manageApp && (
                             <SidebarSection>
                                 <SidebarHeading>Administration</SidebarHeading>
+                                <SidebarItem href="/admin" current={pathname === '/admin'}>
+                                    <Squares2X2Icon />
+                                    <SidebarLabel>Overview</SidebarLabel>
+                                </SidebarItem>
                                 <SidebarItem href="/admin/users" current={pathname.startsWith('/admin/users')}>
                                     <UsersIcon />
-                                    <SidebarLabel>Users</SidebarLabel>
+                                    <SidebarLabel>Accounts</SidebarLabel>
                                 </SidebarItem>
                                 <SidebarItem
                                     href="/admin/invitations"
@@ -155,6 +166,30 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                                 >
                                     <EnvelopeIcon />
                                     <SidebarLabel>Invitations</SidebarLabel>
+                                </SidebarItem>
+                                <SidebarItem disabled className="pointer-events-none opacity-50">
+                                    <ShieldCheckIcon />
+                                    <SidebarLabel>Gamemasters</SidebarLabel>
+                                </SidebarItem>
+                                <SidebarItem disabled className="pointer-events-none opacity-50">
+                                    <KeyIcon />
+                                    <SidebarLabel>Password recovery</SidebarLabel>
+                                </SidebarItem>
+                                <SidebarItem disabled className="pointer-events-none opacity-50">
+                                    <QueueListIcon />
+                                    <SidebarLabel>Jobs</SidebarLabel>
+                                </SidebarItem>
+                                <SidebarItem disabled className="pointer-events-none opacity-50">
+                                    <ArchiveBoxIcon />
+                                    <SidebarLabel>Backups</SidebarLabel>
+                                </SidebarItem>
+                                <SidebarItem disabled className="pointer-events-none opacity-50">
+                                    <ClipboardDocumentListIcon />
+                                    <SidebarLabel>Audit log</SidebarLabel>
+                                </SidebarItem>
+                                <SidebarItem disabled className="pointer-events-none opacity-50">
+                                    <Cog6ToothIcon />
+                                    <SidebarLabel>Server settings</SidebarLabel>
                                 </SidebarItem>
                             </SidebarSection>
                         )}
