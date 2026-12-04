@@ -1,11 +1,11 @@
 *~
+.DS_Store
 .env
 /.idea
 /.vite
 *.swp
 /app
 /bootstrap/ssr
-DS_Store
 /node_modules
 /public/build
 /public/hot
