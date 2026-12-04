@@ -6,6 +6,7 @@
 *.swp
 /app
 /bootstrap/ssr
+/mockups
 /node_modules
 /public/build
 /public/hot

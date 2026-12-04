@@ -1,73 +1,135 @@
-import { useEffect, useRef, useState } from 'react';
+import { GlobeAltIcon, RocketLaunchIcon, ShieldCheckIcon } from '@heroicons/react/20/solid';
+import { Head, usePage } from '@inertiajs/react';
+import { Badge } from '@/components/catalyst/badge';
+import { Button } from '@/components/catalyst/button';
+import { Divider } from '@/components/catalyst/divider';
+import { Subheading } from '@/components/catalyst/heading';
+import { Text } from '@/components/catalyst/text';
+import AppLayout from '@/layouts/AppLayout';
+import type { SharedProps } from '@/types';
 
-import laravel from '../../images/laravel.svg';
-import sky from '../../images/sky.webp';
-
-interface Props {
+type WelcomeProps = {
     laravelVersion: string;
-}
+};
 
-const docs = 'https://laravel.com/go/docs';
-
-export default function Welcome({ laravelVersion }: Props) {
-    return (
-        <>
-            <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-white text-[#706f6c]">
-                <Terrain />
-
-                <footer className="absolute inset-x-0 bottom-6 flex items-center justify-center gap-4">
-                    <img
-                        src={laravel}
-                        alt="Laravel"
-                        title={`Laravel for Go v${laravelVersion}`}
-                        className="h-6 w-auto opacity-65"
-                    />
-                    <a
-                        href={docs}
-                        target="_blank"
-                        className="font-medium text-zinc-450 underline decoration-zinc-500/30 underline-offset-4 transition hover:decoration-zinc-500 text-[11px]"
-                    >
-                        Documentation
-                    </a>
-                </footer>
-            </div>
-        </>
-    );
-}
-
-/** Draws the WebGPU terrain, keeping the sky image for browsers without WebGPU. */
-function Terrain() {
-    const canvas = useRef<HTMLCanvasElement>(null);
-    const [rendering, setRendering] = useState(false);
-
-    useEffect(() => {
-        let stop: (() => void) | undefined;
-        let cancelled = false;
-
-        import('../welcome/terrain')
-            .then(({ renderTerrain }) => renderTerrain(canvas.current!))
-            .then((dispose) => {
-                if (cancelled) return dispose();
-                stop = dispose;
-                setRendering(true);
-            })
-            .catch(() => undefined);
-
-        return () => {
-            cancelled = true;
-            stop?.();
-        };
-    }, []);
+export default function Welcome({ laravelVersion }: WelcomeProps) {
+    const { auth } = usePage<SharedProps>().props;
 
     return (
-        <>
-            {!rendering && (
-                <div
-                    className="absolute inset-0 bg-cover bg-top bg-no-repeat opacity-20"
-                    style={{ backgroundImage: `url(${sky})` }}
-                />
-            )}
-            <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 size-full" />
-        </>
+        <AppLayout>
+            <Head title="A galaxy awaits · Sidereal Dominion" />
+
+            <section className="py-6 sm:py-10">
+                <Badge color="cyan">Play by email · Turn-based strategy</Badge>
+
+                <h1 className="mt-4 max-w-2xl text-4xl font-semibold tracking-tight text-zinc-950 sm:text-5xl dark:text-white">
+                    Explore. Expand.
+                    <br />
+                    Shape the galaxy.
+                </h1>
+
+                <p className="mt-4 max-w-2xl text-base/7 text-zinc-600 dark:text-zinc-400">
+                    Sidereal Dominion is a multiplayer game of interstellar civilization — exploration, economics,
+                    diplomacy, and conflict. Join an invited game, command your species, and discover what lies beyond
+                    your home system.
+                </p>
+
+                <div className="mt-8 flex flex-wrap items-center gap-3">
+                    {auth.user ? (
+                        <>
+                            <Button href="/dashboard">Go to Dashboard</Button>
+                            <Button outline href="/games">
+                                Browse Games
+                            </Button>
+                        </>
+                    ) : (
+                        <Button href="/login">Sign in</Button>
+                    )}
+                </div>
+            </section>
+
+            <Divider className="my-8" />
+
+            <section aria-label="Workspaces">
+                <Subheading>A galaxy awaits</Subheading>
+                <Text className="mt-1">
+                    Whether you host the service, run a campaign, or lead a starfaring species, Sidereal Dominion gives
+                    each role its own workspace.
+                </Text>
+
+                <div className="mt-6 grid gap-6 sm:grid-cols-3">
+                    <div className="flex flex-col justify-between rounded-xl border border-zinc-950/10 bg-zinc-50/50 p-6 dark:border-white/10 dark:bg-white/[0.02]">
+                        <div>
+                            <div className="flex items-center gap-2.5 text-zinc-950 dark:text-white">
+                                <ShieldCheckIcon className="size-5 text-zinc-500 dark:text-zinc-400" />
+                                <Subheading level={3}>Administration</Subheading>
+                            </div>
+                            <Text className="mt-2">Manage the hosting service, user accounts, and invitations.</Text>
+                        </div>
+                        <div className="mt-6">
+                            {auth.can.manageApp ? (
+                                <Button outline href="/admin/users">
+                                    Open
+                                </Button>
+                            ) : !auth.user ? (
+                                <Button outline href="/login">
+                                    Sign in
+                                </Button>
+                            ) : (
+                                <Badge color="zinc">Admin access required</Badge>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="flex flex-col justify-between rounded-xl border border-zinc-950/10 bg-zinc-50/50 p-6 dark:border-white/10 dark:bg-white/[0.02]">
+                        <div>
+                            <div className="flex items-center gap-2.5 text-zinc-950 dark:text-white">
+                                <GlobeAltIcon className="size-5 text-zinc-500 dark:text-zinc-400" />
+                                <Subheading level={3}>Gamemaster</Subheading>
+                            </div>
+                            <Text className="mt-2">Create and run a game, invite players, and oversee campaigns.</Text>
+                        </div>
+                        <div className="mt-6">
+                            {auth.can.createGames ? (
+                                <Button outline href="/games">
+                                    Open
+                                </Button>
+                            ) : !auth.user ? (
+                                <Button outline href="/login">
+                                    Sign in
+                                </Button>
+                            ) : (
+                                <Badge color="zinc">Game Master access required</Badge>
+                            )}
+                        </div>
+                    </div>
+
+                    <div className="flex flex-col justify-between rounded-xl border border-zinc-950/10 bg-zinc-50/50 p-6 dark:border-white/10 dark:bg-white/[0.02]">
+                        <div>
+                            <div className="flex items-center gap-2.5 text-zinc-950 dark:text-white">
+                                <RocketLaunchIcon className="size-5 text-zinc-500 dark:text-zinc-400" />
+                                <Subheading level={3}>Player</Subheading>
+                            </div>
+                            <Text className="mt-2">Explore your species, colonies, fleets, and known space.</Text>
+                        </div>
+                        <div className="mt-6">
+                            {auth.user ? (
+                                <Button outline href="/dashboard">
+                                    Open
+                                </Button>
+                            ) : (
+                                <Button outline href="/login">
+                                    Sign in
+                                </Button>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <footer className="mt-12 border-t border-zinc-950/5 pt-6 text-xs text-zinc-500 dark:border-white/5 dark:text-zinc-400">
+                Sidereal Dominion · Powered by Laravel for Go v{laravelVersion}
+            </footer>
+        </AppLayout>
     );
 }

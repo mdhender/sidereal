@@ -7,12 +7,14 @@ import (
 	"go.laravel.com/db"
 	"go.laravel.com/db/sqlite"
 	"go.laravel.com/inertia"
+	"go.laravel.com/model"
 	"go.laravel.com/web"
 
 	"app/commands"
 	"app/database/migrations"
 	"app/database/schema"
 	"app/database/seeders"
+	"app/handlers/impersonations"
 	"app/jobs"
 	"app/listeners"
 	"app/models"
@@ -33,8 +35,9 @@ func Options() laravel.Options {
 			m.Web.Append(auth.Session[models.User]{})
 
 			m.Web.Append(inertia.Middleware{
-				Share:     share,
-				ErrorPage: "Error",
+				Share:          share,
+				ErrorPage:      "Error",
+				EncryptHistory: true,
 			})
 		},
 		Views: resources.Views,
@@ -54,8 +57,26 @@ func Options() laravel.Options {
 }
 
 func share(r *web.Request) (inertia.Props, error) {
+	user := models.CurrentUser(r)
+
+	var impersonator *models.User
+	if impersonatorID, ok := r.Session().Value[int64](impersonations.SessionKey); ok && impersonatorID > 0 {
+		if admin, err := model.Find[models.User](r, impersonatorID); err == nil {
+			impersonator = &admin
+		}
+	}
+
 	return inertia.Props{
 		"name":   config.From(r).App.Name,
 		"status": r.Session().Get("status"),
+		"auth": map[string]any{
+			"user":          user,
+			"impersonating": impersonator != nil,
+			"impersonator":  impersonator,
+			"can": map[string]bool{
+				"manageApp":   user.IsAdmin(),
+				"createGames": user.CanCreateGames(),
+			},
+		},
 	}, nil
 }

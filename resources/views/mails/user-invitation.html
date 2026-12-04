@@ -1,0 +1,16 @@
+{{template "mail::layout" .}}
+
+{{define "content"}}
+<h1>You're invited</h1>
+<p>
+    {{.InviterName}} invited you to join as a <strong>{{.Role}}</strong>.
+</p>
+<p>
+    Click the button below to set your password and activate your account. This invitation expires in 7 days.
+</p>
+
+{{template "mail::button" (dict
+    "Label" "Accept invitation"
+    "URL" (route "invitations.accept" "token" .Token)
+)}}
+{{end}}
