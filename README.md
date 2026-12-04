@@ -1,8 +1,17 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Sidereal Dominion
+
+Sidereal Dominion is a multiplayer, turn-based game of interstellar exploration, economic development, diplomacy, and conflict, inspired by the classic play-by-email game Far Horizons.
+
+While drawing upon the traditions of play-by-mail gaming, Sidereal Dominion is an independent reimagining built for the modern web.
+Players manage their civilizations, compose orders, review turn results, and explore their historical records through an integrated browser-based interface.
 
 ## About Laravel
 
-Laravel for Go is a full-stack web framework built for ambitious applications. We believe building software should be a productive, rewarding experience from day one. Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
+<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+
+Laravel for Go is a full-stack web framework built for ambitious applications.
+We believe building software should be a productive, rewarding experience from day one.
+Laravel gives you everything you need out of the box by handling the foundational pieces of modern web development, such as:
 
 - [Simple, fast routing engine](https://laravel.com/go/docs/routing).
 - Expressive [request validation](https://laravel.com/go/docs/validation).
@@ -19,7 +28,8 @@ Laravel is accessible, powerful, and provides tools required for large, robust a
 
 ## Learning Laravel
 
-Laravel for Go has extensive and thorough [documentation](https://laravel.com/go/docs), making it a breeze to get started with the framework. If you're new to Laravel for Go, start with the [installation guide](https://laravel.com/go/docs/installation).
+Laravel for Go has extensive and thorough [documentation](https://laravel.com/go/docs), making it a breeze to get started with the framework.
+If you're new to Laravel for Go, start with the [installation guide](https://laravel.com/go/docs/installation).
 
 ## Code of Conduct
 
@@ -27,7 +37,8 @@ In order to ensure that the Laravel community is welcoming to all, please review
 
 ## Security Vulnerabilities
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com).
+All security vulnerabilities will be promptly addressed.
 
 ## License
 
