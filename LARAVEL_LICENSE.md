@@ -1,6 +1,5 @@
 The MIT License (MIT)
 
-Copyright (c) 2026 Michael D Henderson
 Copyright (c) Laravel Holdings Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
