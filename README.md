@@ -43,3 +43,5 @@ All security vulnerabilities will be promptly addressed.
 ## License
 
 Laravel for Go is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+
+The site template is a commercial product and is licensed separately under the [Tailwind Plus license](https://tailwindcss.com/plus/license).
