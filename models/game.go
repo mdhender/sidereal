@@ -41,16 +41,36 @@ func (r GameRole) IsValid() bool {
 }
 
 type Game struct {
-	ID          int64      `json:"id"`
-	Name        string     `json:"name"`
-	Description *string    `json:"description"`
-	Status      GameStatus `json:"status" db:",default"`
-	CreatedBy   int64      `json:"created_by"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	ID                int64      `json:"id"`
+	Name              string     `json:"name"`
+	Description       *string    `json:"description"`
+	Status            GameStatus `json:"status" db:",default"`
+	Seed              *string    `json:"seed"`
+	SpeciesCapacity   int        `json:"species_capacity" db:",default"`
+	GalaxyRadius      int        `json:"galaxy_radius" db:",default"`
+	StarCount         int        `json:"star_count" db:",default"`
+	TurnSchedule      *string    `json:"turn_schedule"`
+	GalaxyCommittedAt *time.Time `json:"galaxy_committed_at"`
+	LaunchedAt        *time.Time `json:"launched_at"`
+	CreatedBy         int64      `json:"created_by"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	DeletedAt         *time.Time `json:"deleted_at"`
 
 	Creator *User      `json:"creator,omitzero" model:"belongs_to,foreign_key=created_by"`
 	Members []GameUser `json:"members,omitzero" model:"has_many"`
+}
+
+func (g *Game) IsGalaxyCommitted() bool {
+	return g.GalaxyCommittedAt != nil
+}
+
+func (g *Game) IsLaunched() bool {
+	return g.LaunchedAt != nil
+}
+
+func (g *Game) CanModifyGalaxy() bool {
+	return !g.IsGalaxyCommitted() && !g.IsLaunched()
 }
 
 type GameUser struct {

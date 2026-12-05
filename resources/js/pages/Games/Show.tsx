@@ -1,15 +1,31 @@
 import { Form, Link } from '@inertiajs/react';
 import AppLayout from '../../layouts/AppLayout';
-import { formatRole, type Game, type GameMember, type User } from '../../types';
+import { formatRole, type GalaxySummary, type Game, type GameMember, type User } from '../../types';
 
 type GamesShowProps = {
     game: Game;
     members: GameMember[];
     canManage: boolean;
     availableUsers: User[];
+    galaxySummary: GalaxySummary;
 };
 
-export default function Show({ game, members, canManage, availableUsers }: GamesShowProps) {
+function galaxyStatusLabel(state: GalaxySummary['state']): string {
+    switch (state) {
+        case 'unconfigured':
+            return 'Not generated';
+        case 'configured':
+            return 'Parameters saved';
+        case 'preview':
+            return 'Preview ready';
+        case 'committed':
+            return 'Committed';
+        case 'launched':
+            return 'Launched';
+    }
+}
+
+export default function Show({ game, members, canManage, availableUsers, galaxySummary }: GamesShowProps) {
     return (
         <AppLayout title={game.name}>
             <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
@@ -22,6 +38,12 @@ export default function Show({ game, members, canManage, availableUsers }: Games
 
                 {canManage && (
                     <div className="flex items-center gap-2">
+                        <Link
+                            href={`/games/${game.id}/galaxy`}
+                            className="rounded-md bg-slate-900 px-3.5 py-2 text-sm font-medium text-white hover:bg-slate-800"
+                        >
+                            {galaxySummary.state === 'unconfigured' ? 'Create Galaxy' : 'Manage Galaxy'}
+                        </Link>
                         <Link
                             href={`/games/${game.id}/edit`}
                             className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
@@ -39,6 +61,30 @@ export default function Show({ game, members, canManage, availableUsers }: Games
                     </div>
                 )}
             </div>
+
+            {canManage && (
+                <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white p-5">
+                    <div>
+                        <div className="flex items-center gap-2.5">
+                            <h2 className="text-base font-semibold text-slate-900">Galaxy</h2>
+                            <span className="inline-block rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                                {galaxyStatusLabel(galaxySummary.state)}
+                            </span>
+                        </div>
+                        <p className="mt-1 text-sm text-slate-600">
+                            {galaxySummary.system_count > 0
+                                ? `${galaxySummary.system_count} star systems · ${galaxySummary.planet_count} planets · Radius ${game.galaxy_radius} · Capacity ${game.species_capacity} species`
+                                : `Target ${game.star_count} stars · Radius ${game.galaxy_radius} · Capacity ${game.species_capacity} species`}
+                        </p>
+                    </div>
+                    <Link
+                        href={`/games/${game.id}/galaxy`}
+                        className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                        {galaxySummary.state === 'unconfigured' ? 'Open Galaxy Setup' : 'Open Galaxy'}
+                    </Link>
+                </div>
+            )}
 
             {canManage && availableUsers.length > 0 && (
                 <div className="mb-6 rounded-lg border border-slate-200 bg-white p-5">

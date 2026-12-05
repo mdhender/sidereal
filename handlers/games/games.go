@@ -11,6 +11,7 @@ import (
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
 
+	"app/actions"
 	"app/models"
 )
 
@@ -148,11 +149,17 @@ func Show(r *web.Request) *web.Response {
 		}
 	}
 
+	galaxySummary, _, err := actions.LoadGalaxyState(r, &game)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Games/Show", inertia.Props{
 		"game":           game,
 		"members":        members,
 		"canManage":      canManage,
 		"availableUsers": availableUsers,
+		"galaxySummary":  galaxySummary,
 	})
 }
 

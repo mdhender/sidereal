@@ -31,10 +31,130 @@ export type Game = {
     name: string;
     description: string | null;
     status: GameStatus;
+    seed: string | null;
+    species_capacity: number;
+    galaxy_radius: number;
+    star_count: number;
+    turn_schedule: string | null;
+    galaxy_committed_at: string | null;
+    launched_at: string | null;
     created_by: number;
     created_at: string;
     updated_at: string;
     creator?: User;
+};
+
+export type GalaxyWorkflowState = 'unconfigured' | 'configured' | 'preview' | 'committed' | 'launched';
+
+export type WorldGalaxy = {
+    game_id: number;
+    turn_no: number;
+    turn_number: number;
+    num_species: number;
+    d_num_species: number;
+    radius: number;
+};
+
+export type WorldPlanet = {
+    game_id: number;
+    x: number;
+    y: number;
+    z: number;
+    orbit: number;
+    turn_no: number;
+    temperature_class: number;
+    pressure_class: number;
+    special: number;
+    diameter: number;
+    gravity: number;
+    mining_difficulty: number;
+    md_increase: number;
+    econ_efficiency: number;
+    message: number;
+};
+
+export type WorldPlanetGas = {
+    game_id: number;
+    x: number;
+    y: number;
+    z: number;
+    orbit: number;
+    slot: number;
+    turn_no: number;
+    gas: number;
+    percent: number;
+};
+
+export type GalaxyPlanetView = WorldPlanet & {
+    gases: WorldPlanetGas[];
+};
+
+export type WorldSystem = {
+    game_id: number;
+    x: number;
+    y: number;
+    z: number;
+    star_type: number;
+    color: number;
+    size: number;
+    home_system: number;
+    worm_here: number;
+    worm_x: number;
+    worm_y: number;
+    worm_z: number;
+    message: number;
+};
+
+export type GalaxySystemView = WorldSystem & {
+    planets: GalaxyPlanetView[];
+};
+
+export type GalaxySummary = {
+    state: GalaxyWorkflowState;
+    has_turn_zero: boolean;
+    turn_zero_released: boolean;
+    world_galaxy: WorldGalaxy | null;
+    system_count: number;
+    planet_count: number;
+    home_system_count: number;
+    wormhole_count: number;
+    template_count: number;
+    star_type_counts: Record<string, number>;
+    star_color_counts: Record<string, number>;
+};
+
+export type WorldTemplatePlanetGas = {
+    game_id: number;
+    num_planets: number;
+    orbit: number;
+    slot: number;
+    gas: number;
+    percent: number;
+};
+
+export type WorldTemplatePlanet = {
+    game_id: number;
+    num_planets: number;
+    orbit: number;
+    temperature_class: number;
+    pressure_class: number;
+    special: number;
+    diameter: number;
+    gravity: number;
+    mining_difficulty: number;
+    md_increase: number;
+    econ_efficiency: number;
+    message: number;
+};
+
+export type TemplatePlanetView = WorldTemplatePlanet & {
+    gases: WorldTemplatePlanetGas[];
+};
+
+export type HomeTemplateView = {
+    num_planets: number;
+    potential: number;
+    planets: TemplatePlanetView[];
 };
 
 export type GameMember = {

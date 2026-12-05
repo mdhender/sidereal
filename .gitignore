@@ -5,6 +5,7 @@
 /.vite
 *.swp
 /app
+/app-linux
 /bootstrap/ssr
 /mockups
 /node_modules

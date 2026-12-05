@@ -12,12 +12,16 @@ import (
 	"app/handlers/admindashboard"
 	"app/handlers/adminusers"
 	"app/handlers/dashboard"
+	"app/handlers/gamegalaxies"
+	"app/handlers/gamegalaxycommits"
+	"app/handlers/gamegalaxytemplates"
 	"app/handlers/games"
 	"app/handlers/gameusers"
 	"app/handlers/impersonations"
 	"app/handlers/invitationacceptances"
 	"app/handlers/invitations"
 	"app/handlers/sessions"
+	"app/handlers/templateregenerations"
 	"app/handlers/welcome"
 )
 
@@ -50,6 +54,14 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/games/{game}/users", gameusers.Store).Name("games.users.store")
 		route.Patch("/games/{game}/users/{user}", gameusers.Update).Name("games.users.update")
 		route.Delete("/games/{game}/users/{user}", gameusers.Destroy).Name("games.users.destroy")
+
+		route.Get("/games/{game}/galaxy", gamegalaxies.Show).Name("games.galaxy.show")
+		route.Post("/games/{game}/galaxy", gamegalaxies.Store).Name("games.galaxy.store")
+		route.Delete("/games/{game}/galaxy", gamegalaxies.Destroy).Name("games.galaxy.destroy")
+		route.Post("/games/{game}/galaxy/commit", gamegalaxycommits.Store).Name("games.galaxy.commit")
+		route.Get("/games/{game}/galaxy/templates", gamegalaxytemplates.Index).Name("games.galaxy.templates.index")
+		route.Patch("/games/{game}/galaxy/templates/{numPlanets}/{orbit}", gamegalaxytemplates.Update).Name("games.galaxy.templates.update")
+		route.Post("/games/{game}/galaxy/templates/{numPlanets}/regenerate", templateregenerations.Store).Name("games.galaxy.templates.regenerate")
 
 		route.Get("/admin", admindashboard.Show).Name("admin.show")
 		route.Get("/admin/users", adminusers.Index).Name("admin.users.index")
