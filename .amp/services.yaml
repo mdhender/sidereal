@@ -1,0 +1,10 @@
+services:
+  web:
+    command: SERVER_PORT="$PORT" APP_URL="$PUBLIC_URL" npm run dev:server
+    health: /
+    portal:
+      title: Sidereal Dominion
+  queue:
+    command: npm run dev:queue
+  assets:
+    command: npx vp build --watch
