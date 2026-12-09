@@ -47,6 +47,7 @@ type Game struct {
 	Status            GameStatus `json:"status" db:",default"`
 	Seed              *string    `json:"seed"`
 	SpeciesCapacity   int        `json:"species_capacity" db:",default"`
+	SpeciesRadius     int        `json:"species_radius" db:",default"`
 	GalaxyRadius      int        `json:"galaxy_radius" db:",default"`
 	StarCount         int        `json:"star_count" db:",default"`
 	TurnSchedule      *string    `json:"turn_schedule"`

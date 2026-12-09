@@ -1,6 +1,134 @@
 package models
 
-import "time"
+import (
+	"context"
+	"time"
+
+	"go.laravel.com/auth"
+)
+
+const (
+	TechMI = 0
+	TechMA = 1
+	TechML = 2
+	TechGV = 3
+	TechLS = 4
+	TechBI = 5
+
+	DefaultStartingMI = 10
+	DefaultStartingMA = 10
+)
+
+type Species struct {
+	ID        int64     `json:"id"`
+	GameID    int64     `json:"game_id"`
+	UserID    *int64    `json:"user_id"`
+	SpeciesNo *int      `json:"species_no"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+
+	Game *Game `json:"game,omitzero" model:"belongs_to"`
+	User *User `json:"user,omitzero" model:"belongs_to"`
+}
+
+func (Species) TableName() string {
+	return "species"
+}
+
+type WorldSpecies struct {
+	GameID           int64  `json:"game_id"`
+	SpeciesID        int64  `json:"species_id"`
+	TurnNo           int    `json:"turn_no"`
+	Name             string `json:"name"`
+	GovtName         string `json:"govt_name"`
+	GovtType         string `json:"govt_type"`
+	X                int    `json:"x"`
+	Y                int    `json:"y"`
+	Z                int    `json:"z"`
+	PN               int    `json:"pn"`
+	RequiredGas      int    `json:"required_gas"`
+	RequiredGasMin   int    `json:"required_gas_min"`
+	RequiredGasMax   int    `json:"required_gas_max"`
+	AutoOrders       int    `json:"auto_orders"`
+	HPOriginalBase   int    `json:"hp_original_base"`
+	EconUnits        int    `json:"econ_units"`
+	FleetCost        int    `json:"fleet_cost"`
+	FleetPercentCost int    `json:"fleet_percent_cost"`
+	NumNamplas       int    `json:"num_namplas"`
+	NumShips         int    `json:"num_ships"`
+}
+
+type WorldSpeciesTech struct {
+	GameID    int64 `json:"game_id"`
+	SpeciesID int64 `json:"species_id"`
+	Tech      int   `json:"tech"`
+	TurnNo    int   `json:"turn_no"`
+	Level     int   `json:"level"`
+	InitLevel int   `json:"init_level"`
+	Knowledge int   `json:"knowledge"`
+	EPs       int   `json:"eps"`
+}
+
+type WorldSpeciesNeutralGas struct {
+	GameID    int64 `json:"game_id"`
+	SpeciesID int64 `json:"species_id"`
+	Slot      int   `json:"slot"`
+	TurnNo    int   `json:"turn_no"`
+	Gas       int   `json:"gas"`
+}
+
+type WorldSpeciesPoisonGas struct {
+	GameID    int64 `json:"game_id"`
+	SpeciesID int64 `json:"species_id"`
+	Slot      int   `json:"slot"`
+	TurnNo    int   `json:"turn_no"`
+	Gas       int   `json:"gas"`
+}
+
+type WorldNampla struct {
+	GameID       int64  `json:"game_id"`
+	SpeciesID    int64  `json:"species_id"`
+	Idx          int    `json:"idx"`
+	TurnNo       int    `json:"turn_no"`
+	Name         string `json:"name"`
+	X            int    `json:"x"`
+	Y            int    `json:"y"`
+	Z            int    `json:"z"`
+	PN           int    `json:"pn"`
+	Status       int    `json:"status"`
+	Hiding       int    `json:"hiding"`
+	Hidden       int    `json:"hidden"`
+	SiegeEff     int    `json:"siege_eff"`
+	Shipyards    int    `json:"shipyards"`
+	IUsNeeded    int    `json:"ius_needed"`
+	AUsNeeded    int    `json:"aus_needed"`
+	AutoIUs      int    `json:"auto_ius"`
+	AutoAUs      int    `json:"auto_aus"`
+	IUsToInstall int    `json:"ius_to_install"`
+	AUsToInstall int    `json:"aus_to_install"`
+	MIBase       int    `json:"mi_base"`
+	MABase       int    `json:"ma_base"`
+	PopUnits     int    `json:"pop_units"`
+	UseOnAmbush  int    `json:"use_on_ambush"`
+	Message      int    `json:"message"`
+	Special      int    `json:"special"`
+}
+
+func EditSpecies(game *Game, species *Species) auth.Ability[User] {
+	return func(_ context.Context, user *User) error {
+		if species.GameID != game.ID {
+			return auth.DenyAsNotFound()
+		}
+		if species.UserID == nil || *species.UserID != user.ID {
+			return auth.Deny("You are not assigned to this species.")
+		}
+		if game.IsLaunched() {
+			return auth.Deny("Species configuration is locked after the game launches.")
+		}
+
+		return nil
+	}
+}
 
 type Turn struct {
 	ID              int64      `json:"id"`

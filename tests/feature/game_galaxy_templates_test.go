@@ -32,6 +32,7 @@ func TestGameMasterCanReviewEditRegenerateAndLockHomeTemplates(t *testing.T) {
 			"galaxy_radius":    {"20"},
 			"star_count":       {"90"},
 			"species_capacity": {"15"},
+			"species_radius":   {"6"},
 		}).
 		AssertRedirect(client.Route("games.galaxy.show", "game", &game))
 
@@ -60,6 +61,22 @@ func TestGameMasterCanReviewEditRegenerateAndLockHomeTemplates(t *testing.T) {
 			"gases": []map[string]any{
 				{"gas": 5, "percent": 60},
 				{"gas": 7, "percent": 20},
+			},
+		}).
+		AssertUnprocessable()
+
+	// Home planet without oxygen is rejected.
+	client.ActingAs(&gm).
+		PatchJSON(updatePath, map[string]any{
+			"temperature_class": 11,
+			"pressure_class":    9,
+			"diameter":          12,
+			"gravity":           105,
+			"mining_difficulty": 215,
+			"econ_efficiency":   100,
+			"is_home":           true,
+			"gases": []map[string]any{
+				{"gas": 5, "percent": 100},
 			},
 		}).
 		AssertUnprocessable()
@@ -108,6 +125,22 @@ func TestGameMasterCanReviewEditRegenerateAndLockHomeTemplates(t *testing.T) {
 		"gas":         7,
 		"percent":     25,
 	})
+
+	// Removing oxygen from an already-marked home planet is also rejected even when is_home is omitted/false.
+	client.ActingAs(&gm).
+		PatchJSON(updatePath, map[string]any{
+			"temperature_class": 11,
+			"pressure_class":    9,
+			"diameter":          12,
+			"gravity":           105,
+			"mining_difficulty": 215,
+			"econ_efficiency":   100,
+			"is_home":           false,
+			"gases": []map[string]any{
+				{"gas": 5, "percent": 100},
+			},
+		}).
+		AssertUnprocessable()
 
 	// GM can regenerate a single template before commit.
 	regenPath := client.Route("games.galaxy.templates.regenerate", "game", &game, "numPlanets", 5)

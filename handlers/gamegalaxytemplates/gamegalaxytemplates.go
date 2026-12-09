@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/web"
 
 	"app/actions"
+	"app/engine/galaxy"
 	"app/models"
 )
 
@@ -41,6 +42,9 @@ func (f *UpdateTemplatePlanet) Rules() validation.Rules {
 
 func (f *UpdateTemplatePlanet) validateGases(_ context.Context, field validation.Field) error {
 	if f.PressureClass == 0 || len(f.Gases) == 0 {
+		if f.IsHome {
+			return field.Fail("The home planet must have an atmosphere containing oxygen (O2).")
+		}
 		return nil
 	}
 	if len(f.Gases) > 4 {
@@ -49,6 +53,7 @@ func (f *UpdateTemplatePlanet) validateGases(_ context.Context, field validation
 
 	seen := make(map[int]bool, len(f.Gases))
 	total := 0
+	hasO2 := false
 	for _, g := range f.Gases {
 		if g.Gas < 1 || g.Gas > 13 {
 			return field.Fail("Each gas code must be between 1 and 13.")
@@ -60,11 +65,17 @@ func (f *UpdateTemplatePlanet) validateGases(_ context.Context, field validation
 			return field.Fail("Duplicate gases are not allowed on the same planet.")
 		}
 		seen[g.Gas] = true
+		if g.Gas == galaxy.GasO2 {
+			hasO2 = true
+		}
 		total += g.Percent
 	}
 
 	if total != 100 {
 		return field.Fail("Atmospheric gas percentages must sum to 100%.")
+	}
+	if f.IsHome && !hasO2 {
+		return field.Fail("The home planet must have an atmosphere containing oxygen (O2).")
 	}
 
 	return nil
@@ -133,6 +144,9 @@ func Update(r *web.Request) *web.Response {
 		}
 		if errors.Is(err, actions.ErrTemplatePlanetNotFound) {
 			return web.Abort(http.StatusNotFound)
+		}
+		if errors.Is(err, actions.ErrHomePlanetRequiresOxygen) {
+			return web.Invalid("gases", "The home planet must have an atmosphere containing oxygen (O2).")
 		}
 
 		return web.Fail(err)

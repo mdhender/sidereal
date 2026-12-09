@@ -11,7 +11,10 @@ import (
 	"app/models"
 )
 
-var ErrTemplatePlanetNotFound = errors.New("template planet not found")
+var (
+	ErrTemplatePlanetNotFound   = errors.New("template planet not found")
+	ErrHomePlanetRequiresOxygen = errors.New("a template home planet must have an atmosphere containing oxygen (O2)")
+)
 
 type TemplatePlanetView struct {
 	models.WorldTemplatePlanet
@@ -109,16 +112,22 @@ func UpdateTemplatePlanet(ctx context.Context, game *models.Game, numPlanets, or
 		return ErrGalaxyLocked
 	}
 
-	exists, err := db.Table("world_template_planets").
+	existing, err := db.Table("world_template_planets").
 		WhereEq("game_id", game.ID).
 		WhereEq("num_planets", numPlanets).
 		WhereEq("orbit", orbit).
-		Exists(ctx)
+		First[models.WorldTemplatePlanet](ctx)
 	if err != nil {
-		return fmt.Errorf("check template planet: %w", err)
+		if db.IsNotFound(err) {
+			return ErrTemplatePlanetNotFound
+		}
+		return fmt.Errorf("load template planet: %w", err)
 	}
-	if !exists {
-		return ErrTemplatePlanetNotFound
+
+	if input.IsHome || existing.Special == 1 {
+		if !hasOxygenAtmosphere(input.PressureClass, input.Gases) {
+			return ErrHomePlanetRequiresOxygen
+		}
 	}
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
@@ -241,6 +250,19 @@ func RegenerateHomeTemplate(ctx context.Context, game *models.Game, numPlanets i
 
 		return nil
 	})
+}
+
+func hasOxygenAtmosphere(pressureClass int, gases []TemplateGasInput) bool {
+	if pressureClass <= 0 {
+		return false
+	}
+	for _, g := range gases {
+		if g.Gas == galaxy.GasO2 && g.Percent > 0 {
+			return true
+		}
+	}
+
+	return false
 }
 
 func computeTemplatePotential(planets []TemplatePlanetView) int {

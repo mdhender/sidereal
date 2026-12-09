@@ -186,6 +186,7 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
         galaxy_radius: game.galaxy_radius || 20,
         star_count: game.star_count || 90,
         species_capacity: game.species_capacity || 15,
+        species_radius: game.species_radius || 6,
         less_crowded: false,
     });
 
@@ -196,13 +197,20 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
             galaxy_radius: game.galaxy_radius || prev.galaxy_radius,
             star_count: game.star_count || prev.star_count,
             species_capacity: game.species_capacity || prev.species_capacity,
+            species_radius: game.species_radius || prev.species_radius,
         }));
-    }, [game.seed, game.galaxy_radius, game.star_count, game.species_capacity]);
+    }, [game.seed, game.galaxy_radius, game.star_count, game.species_capacity, game.species_radius]);
 
     const [projection, setProjection] = useState<Projection>('xy');
     const [showHomes, setShowHomes] = useState(true);
+    const [showPotentialHomes, setShowPotentialHomes] = useState(false);
     const [showWormholes, setShowWormholes] = useState(true);
     const [showGrid, setShowGrid] = useState(true);
+
+    const hasPotentialHomes = useMemo(
+        () => systems.some((sys) => sys.home_system !== 0 && !sys.claimed_home),
+        [systems],
+    );
     const [selectedKey, setSelectedKey] = useState<string | null>(systems.length > 0 ? systemKey(systems[0]) : null);
     const [commitOpen, setCommitOpen] = useState(false);
     const [resetOpen, setResetOpen] = useState(false);
@@ -294,11 +302,13 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
         if (locked) {
             return;
         }
+        const maxSpeciesRadius = Math.max(1, Math.floor(preset.radius / 2));
         form.setData({
             ...form.data,
             galaxy_radius: preset.radius,
             star_count: preset.stars,
             species_capacity: preset.species,
+            species_radius: Math.min(form.data.species_radius || 6, maxSpeciesRadius),
         });
     };
 
@@ -307,10 +317,12 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
             return;
         }
         const suggested = suggestGalaxy(form.data.species_capacity || 15, form.data.less_crowded);
+        const maxSpeciesRadius = Math.max(1, Math.floor(suggested.radius / 2));
         form.setData({
             ...form.data,
             star_count: suggested.stars,
             galaxy_radius: suggested.radius,
+            species_radius: Math.min(form.data.species_radius || 6, maxSpeciesRadius),
         });
     };
 
@@ -360,6 +372,11 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                    {locked && (
+                        <Button href={`/games/${game.id}/species`} color="dark/zinc">
+                            Manage species
+                        </Button>
+                    )}
                     {summary.template_count > 0 && (
                         <Button href={`/games/${game.id}/galaxy/templates`} outline>
                             <GlobeAltIcon />
@@ -443,7 +460,7 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
 
                 <form onSubmit={handleGenerate}>
                     <Fieldset disabled={locked || form.processing}>
-                        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+                        <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-5">
                             <Field>
                                 <Label>Random seed</Label>
                                 <Description>Non-zero integer seed for reproducible PCG generation.</Description>
@@ -474,7 +491,7 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
 
                             <Field>
                                 <Label>Species capacity</Label>
-                                <Description>Maximum species slots (1–100).</Description>
+                                <Description>Species slots to create (1–100).</Description>
                                 <Input
                                     name="species_capacity"
                                     type="number"
@@ -487,6 +504,27 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
                                 />
                                 {form.errors.species_capacity && (
                                     <ErrorMessage>{form.errors.species_capacity}</ErrorMessage>
+                                )}
+                            </Field>
+
+                            <Field>
+                                <Label>Min home distance</Label>
+                                <Description>
+                                    Minimum parsecs between home systems (1–
+                                    {Math.max(1, Math.floor((form.data.galaxy_radius || 20) / 2))}).
+                                </Description>
+                                <Input
+                                    name="species_radius"
+                                    type="number"
+                                    min={1}
+                                    max={Math.max(1, Math.floor((form.data.galaxy_radius || 20) / 2))}
+                                    value={form.data.species_radius}
+                                    onChange={(e) => form.setData('species_radius', Number(e.target.value))}
+                                    invalid={Boolean(form.errors.species_radius)}
+                                    required
+                                />
+                                {form.errors.species_radius && (
+                                    <ErrorMessage>{form.errors.species_radius}</ErrorMessage>
                                 )}
                             </Field>
 
@@ -732,22 +770,33 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
                                     const key = systemKey(sys);
                                     const [u, v] = projectCoord(sys, projection);
                                     const [cx, cy] = mapCoords.toSvg(u, v);
-                                    const isHome = sys.home_system !== 0;
+                                    const isClaimedHome = sys.home_system !== 0 && sys.claimed_home;
+                                    const isPotentialHome = sys.home_system !== 0 && !sys.claimed_home;
                                     const isWormhole = sys.worm_here !== 0;
                                     const isSelected = selectedSystem ? systemKey(selectedSystem) === key : false;
                                     const fill =
-                                        isHome && showHomes
+                                        isClaimedHome && showHomes
                                             ? '#38bdf8'
                                             : isWormhole && showWormholes
                                               ? '#c084fc'
                                               : (STAR_COLOR_HEX[sys.color] ?? '#cbd5e1');
-                                    const radius = isHome && showHomes ? 5 : 2.75;
+                                    const radius = isClaimedHome && showHomes ? 5 : 2.75;
 
                                     return (
                                         <g key={key} onClick={() => setSelectedKey(key)} className="cursor-pointer">
                                             <circle cx={cx} cy={cy} r={8} fill="transparent" />
+                                            {isPotentialHome && showPotentialHomes && (
+                                                <circle
+                                                    cx={cx}
+                                                    cy={cy}
+                                                    r={7}
+                                                    fill="none"
+                                                    stroke="#34d399"
+                                                    strokeWidth={1.5}
+                                                />
+                                            )}
                                             <circle cx={cx} cy={cy} r={radius} fill={fill}>
-                                                <title>{`${formatStarCode(sys.star_type, sys.color, sys.size)} (${sys.x}, ${sys.y}, ${sys.z}) · ${sys.planets.length} planets`}</title>
+                                                <title>{`${formatStarCode(sys.star_type, sys.color, sys.size)} (${sys.x}, ${sys.y}, ${sys.z}) · ${sys.planets.length} planets${isPotentialHome ? ' · Potential home system' : isClaimedHome ? ' · Assigned home system' : ''}`}</title>
                                             </circle>
                                             {isSelected && (
                                                 <>
@@ -799,6 +848,10 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
                                 Home systems
                             </span>
                             <span className="inline-flex items-center gap-1.5">
+                                <span className="size-2.5 rounded-full border-2 border-emerald-400" />
+                                Potential home systems
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
                                 <span className="size-2.5 rounded-full bg-purple-400" />
                                 Wormholes
                             </span>
@@ -808,6 +861,14 @@ export default function Galaxy({ game, summary, systems, suggestedSeed }: GamesG
                             <CheckboxField>
                                 <Checkbox checked={showHomes} onChange={setShowHomes} />
                                 <Label>Home systems</Label>
+                            </CheckboxField>
+                            <CheckboxField>
+                                <Checkbox
+                                    checked={showPotentialHomes && hasPotentialHomes}
+                                    onChange={setShowPotentialHomes}
+                                    disabled={!hasPotentialHomes}
+                                />
+                                <Label>Potential home systems</Label>
                             </CheckboxField>
                             <CheckboxField>
                                 <Checkbox checked={showWormholes} onChange={setShowWormholes} />

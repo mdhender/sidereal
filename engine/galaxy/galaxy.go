@@ -3,14 +3,17 @@ package galaxy
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"slices"
 )
 
 const (
-	MinSpecies = 1
-	MaxSpecies = 100
-	MinStars   = 12
+	MinSpecies           = 1
+	MaxSpecies           = 100
+	MinSpeciesRadius     = 1
+	DefaultSpeciesRadius = 6
+	MinStars             = 12
 	MaxStars   = 1000
 	MinRadius  = 6
 	MaxRadius  = 50
@@ -42,12 +45,15 @@ const (
 
 var (
 	ErrSeedZero             = errors.New("seed must be non-zero")
-	ErrSpeciesOutOfRange    = errors.New("species capacity must be between 1 and 100")
-	ErrStarsOutOfRange      = errors.New("star count must be between 12 and 1000")
+	ErrSpeciesOutOfRange       = errors.New("species capacity must be between 1 and 100")
+	ErrSpeciesRadiusOutOfRange = errors.New("minimum distance between home systems must be between 1 and half the galaxy radius")
+	ErrStarsOutOfRange         = errors.New("star count must be between 12 and 1000")
 	ErrRadiusOutOfRange     = errors.New("galaxy radius must be between 6 and 50")
 	ErrTooCrowded           = errors.New("galaxy is too crowded for the chosen radius and star count")
-	ErrTooSparse            = errors.New("galaxy is too sparse for the chosen radius and star count")
-	ErrTemplatePlanetsRange = errors.New("template planet count must be between 3 and 9")
+	ErrTooSparse               = errors.New("galaxy is too sparse for the chosen radius and star count")
+	ErrTemplatePlanetsRange    = errors.New("template planet count must be between 3 and 9")
+	ErrTemplateMissingHome     = errors.New("home system template has no home planet")
+	ErrHomePlanetMissingOxygen = errors.New("home planet atmosphere must contain oxygen")
 )
 
 var (
@@ -55,11 +61,33 @@ var (
 	slotTemp     = [10]int{0, 29, 27, 11, 9, 8, 6, 5, 5, 3}
 )
 
+type HomeSystemPlacementError struct {
+	Placed        int
+	Requested     int
+	Candidates    int
+	SpeciesRadius int
+}
+
+func (e *HomeSystemPlacementError) Error() string {
+	if e.Candidates < e.Requested {
+		return fmt.Sprintf(
+			"only %d candidate star systems exist (3+ planets, no wormhole) for %d species; placed %d before running out",
+			e.Candidates, e.Requested, e.Placed,
+		)
+	}
+
+	return fmt.Sprintf(
+		"placed only %d of %d home systems with a minimum distance of %d parsecs (%d candidate systems available)",
+		e.Placed, e.Requested, e.SpeciesRadius, e.Candidates,
+	)
+}
+
 type Options struct {
-	Species     int
-	Stars       int
-	Radius      int
-	LessCrowded bool
+	Species       int
+	SpeciesRadius int
+	Stars         int
+	Radius        int
+	LessCrowded   bool
 }
 
 type Gas struct {
@@ -104,13 +132,30 @@ type HomeTemplate struct {
 	Planets    []Planet
 }
 
+type SpeciesHomeAssignment struct {
+	Seed           uint64
+	Planets        []Planet
+	HomeOrbit      int
+	RequiredGas    int
+	RequiredGasMin int
+	RequiredGasMax int
+	NeutralGases   []int
+	PoisonGases    []int
+	MIBase         int
+	MABase         int
+	HPOriginalBase int
+	PopUnits       int
+	Shipyards      int
+}
+
 type Generated struct {
-	Seed      uint64
-	Species   int
-	Radius    int
-	Stars     int
-	Systems   []System
-	Templates []HomeTemplate
+	Seed          uint64
+	Species       int
+	SpeciesRadius int
+	Radius        int
+	Stars         int
+	Systems       []System
+	Templates     []HomeTemplate
 }
 
 type dice struct {
@@ -171,6 +216,9 @@ func ResolveOptions(opts Options) Options {
 	if opts.Radius == 0 {
 		opts.Radius = suggestedRadius
 	}
+	if opts.SpeciesRadius == 0 {
+		opts.SpeciesRadius = min(DefaultSpeciesRadius, max(MinSpeciesRadius, opts.Radius/2))
+	}
 	return opts
 }
 
@@ -183,6 +231,9 @@ func ValidateBounds(opts Options) error {
 	}
 	if opts.Radius < MinRadius || opts.Radius > MaxRadius {
 		return ErrRadiusOutOfRange
+	}
+	if opts.SpeciesRadius < MinSpeciesRadius || opts.SpeciesRadius > opts.Radius/2 {
+		return ErrSpeciesRadiusOutOfRange
 	}
 
 	volume := 4 * 314 * opts.Radius * opts.Radius * opts.Radius / 300
@@ -209,14 +260,222 @@ func Generate(seed uint64, opts Options) (*Generated, error) {
 
 	systems := generateStage1Systems(newDice(seed), resolved.Radius, resolved.Stars)
 	templates := generateHomeSystemTemplates(newDice(seed))
+	if err := tagHomeSystems(newDice(seed), systems, resolved.Species, resolved.SpeciesRadius); err != nil {
+		return nil, err
+	}
 
 	return &Generated{
-		Seed:      seed,
-		Species:   resolved.Species,
-		Radius:    resolved.Radius,
-		Stars:     resolved.Stars,
-		Systems:   systems,
-		Templates: templates,
+		Seed:          seed,
+		Species:       resolved.Species,
+		SpeciesRadius: resolved.SpeciesRadius,
+		Radius:        resolved.Radius,
+		Stars:         resolved.Stars,
+		Systems:       systems,
+		Templates:     templates,
+	}, nil
+}
+
+func tagHomeSystems(d *dice, systems []System, speciesCount, speciesRadius int) error {
+	totalCandidates := 0
+	for i := range systems {
+		if len(systems[i].Planets) >= MinTemplatePlanets && systems[i].HomeSystem == 0 && systems[i].WormHere == 0 {
+			totalCandidates++
+		}
+	}
+
+	radiusSq := speciesRadius * speciesRadius
+	placed := make([]int, 0, speciesCount)
+
+	for count := range speciesCount {
+		candidates := make([]int, 0, totalCandidates-count)
+		for i := range systems {
+			if len(systems[i].Planets) >= MinTemplatePlanets && systems[i].HomeSystem == 0 && systems[i].WormHere == 0 {
+				candidates = append(candidates, i)
+			}
+		}
+
+		for i := len(candidates) - 1; i >= 1; i-- {
+			j := d.roll(i+1) - 1
+			candidates[i], candidates[j] = candidates[j], candidates[i]
+		}
+
+		chosen := -1
+		for _, idx := range candidates {
+			if !hasHomeSystemNeighbor(systems, placed, idx, radiusSq) {
+				chosen = idx
+				break
+			}
+		}
+		if chosen < 0 {
+			return &HomeSystemPlacementError{
+				Placed:        count,
+				Requested:     speciesCount,
+				Candidates:    totalCandidates,
+				SpeciesRadius: speciesRadius,
+			}
+		}
+
+		systems[chosen].HomeSystem = 1
+		placed = append(placed, chosen)
+	}
+
+	return nil
+}
+
+func hasHomeSystemNeighbor(systems []System, placed []int, candidateIdx, radiusSq int) bool {
+	c := systems[candidateIdx]
+	for _, hIdx := range placed {
+		h := systems[hIdx]
+		dx := c.X - h.X
+		dy := c.Y - h.Y
+		dz := c.Z - h.Z
+		if dx*dx+dy*dy+dz*dz <= radiusSq {
+			return true
+		}
+	}
+
+	return false
+}
+
+func ApplyHomeTemplate(seed uint64, template []Planet) []Planet {
+	d := newDice(seed)
+	result := make([]Planet, len(template))
+
+	for i, tpl := range template {
+		p := tpl
+		p.TemperatureClass = varyTowardMidpoint(p.TemperatureClass, 12, d.roll(3)-1)
+		p.PressureClass = varyTowardMidpoint(p.PressureClass, 12, d.roll(3)-1)
+		p.Diameter = varyTowardMidpoint(p.Diameter, 12, d.roll(3)-1)
+		p.Gravity = varyTowardMidpoint(p.Gravity, 100, d.roll(10))
+		p.MiningDifficulty = varyTowardMidpoint(p.MiningDifficulty, 100, d.roll(10))
+
+		gases := make([]Gas, len(tpl.Gases))
+		copy(gases, tpl.Gases)
+		if len(gases) >= 3 {
+			delta := d.roll(25) + 10
+			if gases[1].Percent > 50 {
+				gases[1].Percent -= delta
+				gases[2].Percent += delta
+			} else if gases[2].Percent > 50 {
+				gases[2].Percent -= delta
+				gases[1].Percent += delta
+			}
+		}
+		p.Gases = gases
+
+		result[i] = p
+	}
+
+	return result
+}
+
+func varyTowardMidpoint(val, midpoint, delta int) int {
+	if val == 0 {
+		return 0
+	}
+	if val > midpoint {
+		return val - delta
+	}
+	return val + delta
+}
+
+func ComputeSpeciesHomeAssignment(seed uint64, template []Planet, mi, ma int) (*SpeciesHomeAssignment, error) {
+	if seed == 0 {
+		return nil, ErrSeedZero
+	}
+
+	varied := ApplyHomeTemplate(seed, template)
+
+	var homePlanet *Planet
+	for i := range varied {
+		if varied[i].Special == 1 {
+			homePlanet = &varied[i]
+			break
+		}
+	}
+	if homePlanet == nil {
+		return nil, ErrTemplateMissingHome
+	}
+
+	o2Pct := 0
+	for _, g := range homePlanet.Gases {
+		if g.Gas == GasO2 {
+			o2Pct = g.Percent
+			break
+		}
+	}
+	if o2Pct <= 0 {
+		return nil, ErrHomePlanetMissingOxygen
+	}
+
+	reqMin := max(1, o2Pct/2)
+	reqMax := o2Pct * 2
+	if reqMax < 20 {
+		reqMax += 20
+	}
+	if reqMax > 100 {
+		reqMax = 100
+	}
+
+	d := newDice(seed)
+
+	// Start neutral gases with the home planet's non-O2 gases plus He and H2O.
+	acceptable := make(map[int]bool, 7)
+	acceptable[GasO2] = true
+	neutral := make([]int, 0, 6)
+	addNeutral := func(gas int) {
+		if gas < GasH2 || gas > GasH2S || acceptable[gas] {
+			return
+		}
+		acceptable[gas] = true
+		neutral = append(neutral, gas)
+	}
+	for _, g := range homePlanet.Gases {
+		addNeutral(g.Gas)
+	}
+	addNeutral(GasHe)
+	addNeutral(GasH2O)
+
+	// Draw roll(13) until 7 gases are acceptable (O2 + 6 neutral); first draw happens before checking.
+	for {
+		addNeutral(d.roll(GasH2S))
+		if len(acceptable) >= 7 {
+			break
+		}
+	}
+
+	poison := make([]int, 0, 6)
+	for gas := GasH2; gas <= GasH2S; gas++ {
+		if !acceptable[gas] {
+			poison = append(poison, gas)
+		}
+	}
+
+	if mi <= 0 {
+		mi = 10
+	}
+	if ma <= 0 {
+		ma = 10
+	}
+	base := mi + ma
+	base = 25*base + d.roll(base) + d.roll(base) + d.roll(base)
+	miBase := homePlanet.MiningDifficulty * base / (10 * mi)
+	maBase := 10 * base / ma
+
+	return &SpeciesHomeAssignment{
+		Seed:           seed,
+		Planets:        varied,
+		HomeOrbit:      homePlanet.Orbit,
+		RequiredGas:    GasO2,
+		RequiredGasMin: reqMin,
+		RequiredGasMax: reqMax,
+		NeutralGases:   neutral,
+		PoisonGases:    poison,
+		MIBase:         miBase,
+		MABase:         maBase,
+		HPOriginalBase: miBase + maBase,
+		PopUnits:       1500,
+		Shipyards:      1,
 	}, nil
 }
 

@@ -27,6 +27,7 @@ type GalaxyParams struct {
 	GalaxyRadius    int
 	StarCount       int
 	SpeciesCapacity int
+	SpeciesRadius   int
 	LessCrowded     bool
 }
 
@@ -37,7 +38,8 @@ type GalaxyPlanetView struct {
 
 type GalaxySystemView struct {
 	models.WorldSystem
-	Planets []GalaxyPlanetView `json:"planets"`
+	ClaimedHome bool               `json:"claimed_home"`
+	Planets     []GalaxyPlanetView `json:"planets"`
 }
 
 type GalaxySummary struct {
@@ -47,6 +49,7 @@ type GalaxySummary struct {
 	WorldGalaxy      *models.WorldGalaxy `json:"world_galaxy"`
 	SystemCount      int                 `json:"system_count"`
 	PlanetCount      int                 `json:"planet_count"`
+	SpeciesCount     int                 `json:"species_count"`
 	HomeSystemCount  int                 `json:"home_system_count"`
 	WormholeCount    int                 `json:"wormhole_count"`
 	TemplateCount    int                 `json:"template_count"`
@@ -156,6 +159,14 @@ func LoadGalaxyState(ctx context.Context, game *models.Game) (GalaxySummary, []G
 	}
 	summary.TemplateCount = int(templateCounts)
 
+	speciesCount, err := model.Query[models.Species]().
+		WhereEq("game_id", game.ID).
+		Count(ctx)
+	if err != nil {
+		return GalaxySummary{}, nil, fmt.Errorf("count species: %w", err)
+	}
+	summary.SpeciesCount = int(speciesCount)
+
 	gasesByPlanet := make(map[planetCoord][]models.WorldPlanetGas, len(planets))
 	for _, gas := range planetGases {
 		key := planetCoord{x: gas.X, y: gas.Y, z: gas.Z, orbit: gas.Orbit}
@@ -177,9 +188,15 @@ func LoadGalaxyState(ctx context.Context, game *models.Game) (GalaxySummary, []G
 		})
 	}
 
+	claimedCoords, err := loadClaimedHomeCoords(ctx, game.ID)
+	if err != nil {
+		return GalaxySummary{}, nil, err
+	}
+
 	views := make([]GalaxySystemView, len(systems))
 	for i, sys := range systems {
-		sysPlanets := planetsByCoord[systemCoord{x: sys.X, y: sys.Y, z: sys.Z}]
+		coord := systemCoord{x: sys.X, y: sys.Y, z: sys.Z}
+		sysPlanets := planetsByCoord[coord]
 		if sysPlanets == nil {
 			sysPlanets = []GalaxyPlanetView{}
 		}
@@ -194,6 +211,7 @@ func LoadGalaxyState(ctx context.Context, game *models.Game) (GalaxySummary, []G
 
 		views[i] = GalaxySystemView{
 			WorldSystem: sys,
+			ClaimedHome: claimedCoords[coord],
 			Planets:     sysPlanets,
 		}
 	}
@@ -216,10 +234,11 @@ func GenerateGalaxyPreview(ctx context.Context, game *models.Game, params Galaxy
 	}
 
 	generated, err := galaxy.Generate(seed, galaxy.Options{
-		Species:     params.SpeciesCapacity,
-		Stars:       params.StarCount,
-		Radius:      params.GalaxyRadius,
-		LessCrowded: params.LessCrowded,
+		Species:       params.SpeciesCapacity,
+		SpeciesRadius: params.SpeciesRadius,
+		Stars:         params.StarCount,
+		Radius:        params.GalaxyRadius,
+		LessCrowded:   params.LessCrowded,
 	})
 	if err != nil {
 		return err
@@ -231,6 +250,7 @@ func GenerateGalaxyPreview(ctx context.Context, game *models.Game, params Galaxy
 		game.GalaxyRadius = generated.Radius
 		game.StarCount = generated.Stars
 		game.SpeciesCapacity = generated.Species
+		game.SpeciesRadius = generated.SpeciesRadius
 
 		if err := model.Save(ctx, game); err != nil {
 			return fmt.Errorf("save galaxy parameters: %w", err)
@@ -331,6 +351,9 @@ func ensureTurnZero(ctx context.Context, gameID int64) error {
 }
 
 func clearGalaxyTables(ctx context.Context, gameID int64) error {
+	if _, err := db.Table("species").WhereEq("game_id", gameID).Delete(ctx); err != nil {
+		return fmt.Errorf("clear species: %w", err)
+	}
 	if _, err := db.Table("world_systems").WhereEq("game_id", gameID).Delete(ctx); err != nil {
 		return fmt.Errorf("clear world systems: %w", err)
 	}
@@ -458,6 +481,79 @@ func populateGalaxyTables(ctx context.Context, gameID int64, generated *galaxy.G
 	}
 	if err := insertChunks(ctx, "world_template_planet_gases", templateGasRows); err != nil {
 		return fmt.Errorf("insert template planet gases: %w", err)
+	}
+
+	return populateDefaultSpecies(ctx, gameID, generated.Species)
+}
+
+func populateDefaultSpecies(ctx context.Context, gameID int64, count int) error {
+	defaultTechs := [6]struct {
+		tech  int
+		level int
+	}{
+		{tech: models.TechMI, level: models.DefaultStartingMI},
+		{tech: models.TechMA, level: models.DefaultStartingMA},
+		{tech: models.TechML, level: 0},
+		{tech: models.TechGV, level: 0},
+		{tech: models.TechLS, level: 0},
+		{tech: models.TechBI, level: 0},
+	}
+
+	worldSpeciesRows := make([]db.Values, 0, count)
+	techRows := make([]db.Values, 0, count*len(defaultTechs))
+
+	for i := 1; i <= count; i++ {
+		speciesNo := i
+		sp := models.Species{
+			GameID:    gameID,
+			SpeciesNo: &speciesNo,
+		}
+		if err := model.Create(ctx, &sp); err != nil {
+			return fmt.Errorf("create species %d: %w", i, err)
+		}
+
+		worldSpeciesRows = append(worldSpeciesRows, db.Values{
+			"game_id":            gameID,
+			"species_id":         sp.ID,
+			"turn_no":            0,
+			"name":               fmt.Sprintf("Species %d", i),
+			"govt_name":          fmt.Sprintf("Government %d", i),
+			"govt_type":          "Republic",
+			"x":                  0,
+			"y":                  0,
+			"z":                  0,
+			"pn":                 0,
+			"required_gas":       0,
+			"required_gas_min":   0,
+			"required_gas_max":   0,
+			"auto_orders":        0,
+			"hp_original_base":   0,
+			"econ_units":         0,
+			"fleet_cost":         0,
+			"fleet_percent_cost": 0,
+			"num_namplas":        0,
+			"num_ships":          0,
+		})
+
+		for _, dt := range defaultTechs {
+			techRows = append(techRows, db.Values{
+				"game_id":    gameID,
+				"species_id": sp.ID,
+				"tech":       dt.tech,
+				"turn_no":    0,
+				"level":      dt.level,
+				"init_level": dt.level,
+				"knowledge":  0,
+				"eps":        0,
+			})
+		}
+	}
+
+	if err := insertChunks(ctx, "world_species", worldSpeciesRows); err != nil {
+		return fmt.Errorf("insert world species: %w", err)
+	}
+	if err := insertChunks(ctx, "world_species_techs", techRows); err != nil {
+		return fmt.Errorf("insert world species techs: %w", err)
 	}
 
 	return nil

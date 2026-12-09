@@ -33,6 +33,7 @@ export type Game = {
     status: GameStatus;
     seed: string | null;
     species_capacity: number;
+    species_radius: number;
     galaxy_radius: number;
     star_count: number;
     turn_schedule: string | null;
@@ -106,6 +107,7 @@ export type WorldSystem = {
 };
 
 export type GalaxySystemView = WorldSystem & {
+    claimed_home: boolean;
     planets: GalaxyPlanetView[];
 };
 
@@ -116,6 +118,7 @@ export type GalaxySummary = {
     world_galaxy: WorldGalaxy | null;
     system_count: number;
     planet_count: number;
+    species_count: number;
     home_system_count: number;
     wormhole_count: number;
     template_count: number;
@@ -162,9 +165,88 @@ export type GameMember = {
     game_id: number;
     user_id: number;
     role: GameRole;
+    name: string;
+    email: string;
+};
+
+export type Species = {
+    id: number;
+    game_id: number;
+    user_id: number | null;
+    species_no: number | null;
     created_at: string;
     updated_at: string;
     user?: User;
+};
+
+export type SpeciesTechLevels = {
+    mi: number;
+    ma: number;
+    ml: number;
+    gv: number;
+    ls: number;
+    bi: number;
+};
+
+export type SpeciesRosterItem = {
+    id: number;
+    species_no: number;
+    user_id: number | null;
+    user: User | null;
+    assigned: boolean;
+    name: string;
+    govt_name: string;
+    govt_type: string;
+    homeworld_name: string;
+    x: number;
+    y: number;
+    z: number;
+    pn: number;
+    required_gas: number;
+    required_gas_min: number;
+    required_gas_max: number;
+    neutral_gases: number[];
+    poison_gases: number[];
+    mi_base: number;
+    ma_base: number;
+    hp_original_base: number;
+    pop_units: number;
+    shipyards: number;
+    techs: SpeciesTechLevels;
+};
+
+export type UnclaimedHomeSystem = {
+    x: number;
+    y: number;
+    z: number;
+    star_type: number;
+    color: number;
+    size: number;
+    planet_count: number;
+};
+
+export type SpeciesAssignmentPreview = {
+    species_id: number;
+    species_no: number;
+    species_name: string;
+    user_id: number;
+    user_name: string;
+    user_email: string;
+    seed: string;
+    selection_mode: 'direct' | 'random';
+    system: UnclaimedHomeSystem;
+    home_orbit: number;
+    planets: GalaxyPlanetView[];
+    required_gas: number;
+    required_gas_min: number;
+    required_gas_max: number;
+    neutral_gases: number[];
+    poison_gases: number[];
+    mi_base: number;
+    ma_base: number;
+    hp_original_base: number;
+    pop_units: number;
+    shipyards: number;
 };
 
 export type AuthProps = {

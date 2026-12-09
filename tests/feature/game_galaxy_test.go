@@ -38,8 +38,32 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 			"galaxy_radius":    {"3"},
 			"star_count":       {"5"},
 			"species_capacity": {"0"},
+			"species_radius":   {"0"},
 		}).
-		AssertInvalid("seed", "galaxy_radius", "star_count", "species_capacity")
+		AssertInvalid("seed", "galaxy_radius", "star_count", "species_capacity", "species_radius")
+
+	// Species radius exceeding half the galaxy radius is rejected.
+	client.ActingAs(&gm).
+		Post(client.Route("games.galaxy.store", "game", &game), url.Values{
+			"seed":             {"197721"},
+			"galaxy_radius":    {"20"},
+			"star_count":       {"90"},
+			"species_capacity": {"15"},
+			"species_radius":   {"11"},
+		}).
+		AssertInvalid("species_radius")
+
+	// Impossible home system placement reports an error on species_radius and writes nothing.
+	client.ActingAs(&gm).
+		Post(client.Route("games.galaxy.store", "game", &game), url.Values{
+			"seed":             {"197721"},
+			"galaxy_radius":    {"20"},
+			"star_count":       {"90"},
+			"species_capacity": {"40"},
+			"species_radius":   {"10"},
+		}).
+		AssertInvalid("species_radius")
+	client.AssertDatabaseMissing("world_systems", db.Values{"game_id": game.ID})
 
 	// Density checks reject overly crowded or overly sparse galaxies.
 	client.ActingAs(&gm).
@@ -48,6 +72,7 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 			"galaxy_radius":    {"6"},
 			"star_count":       {"500"},
 			"species_capacity": {"15"},
+			"species_radius":   {"3"},
 		}).
 		AssertInvalid("star_count")
 
@@ -57,6 +82,7 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 			"galaxy_radius":    {"50"},
 			"star_count":       {"12"},
 			"species_capacity": {"15"},
+			"species_radius":   {"6"},
 		}).
 		AssertInvalid("star_count")
 
@@ -67,6 +93,7 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 			"galaxy_radius":    {"20"},
 			"star_count":       {"90"},
 			"species_capacity": {"15"},
+			"species_radius":   {"6"},
 		}).
 		AssertRedirect(galaxyPath)
 
@@ -76,6 +103,7 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 		"galaxy_radius":    20,
 		"star_count":       90,
 		"species_capacity": 15,
+		"species_radius":   6,
 	})
 	client.AssertDatabaseHas("turns", db.Values{
 		"game_id": game.ID,
@@ -89,6 +117,20 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 		"radius":        20,
 	})
 	client.AssertDatabaseCount("world_systems", 90)
+
+	homeSystemCount, err := db.Table("world_systems").
+		WhereEq("game_id", game.ID).
+		WhereEq("home_system", 1).
+		Count(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if homeSystemCount != 15 {
+		t.Fatalf("expected 15 tagged home systems, got %d", homeSystemCount)
+	}
+
+	// Templates are not stamped onto home systems during galaxy generation.
+	client.AssertDatabaseMissing("world_planets", db.Values{"game_id": game.ID, "special": 1})
 
 	planetCount, err := db.Table("world_planets").WhereEq("game_id", game.ID).Count(client.Context())
 	if err != nil {
@@ -107,11 +149,70 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 		t.Fatalf("expected 42 template planets (3..9), got %d", templatePlanetCount)
 	}
 
+	// Default species slots are created for species_capacity.
+	client.AssertDatabaseCount("species", 15)
+	client.AssertDatabaseCount("world_species", 15)
+	client.AssertDatabaseCount("world_species_techs", 15*6)
+
+	speciesList, err := model.Query[models.Species]().
+		WhereEq("game_id", game.ID).
+		OrderBy("species_no").
+		Get(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(speciesList) != 15 {
+		t.Fatalf("expected 15 species, got %d", len(speciesList))
+	}
+	if speciesList[0].SpeciesNo == nil || *speciesList[0].SpeciesNo != 1 || speciesList[0].UserID != nil {
+		t.Fatalf("unexpected first species: %+v", speciesList[0])
+	}
+	if speciesList[14].SpeciesNo == nil || *speciesList[14].SpeciesNo != 15 {
+		t.Fatalf("unexpected last species: %+v", speciesList[14])
+	}
+
+	client.AssertDatabaseHas("world_species", db.Values{
+		"game_id":    game.ID,
+		"species_id": speciesList[0].ID,
+		"turn_no":    0,
+		"name":       "Species 1",
+		"govt_name":  "Government 1",
+		"govt_type":  "Republic",
+		"pn":         0,
+	})
+	client.AssertDatabaseHas("world_species_techs", db.Values{
+		"game_id":    game.ID,
+		"species_id": speciesList[0].ID,
+		"tech":       models.TechMI,
+		"turn_no":    0,
+		"level":      models.DefaultStartingMI,
+		"init_level": models.DefaultStartingMI,
+	})
+	client.AssertDatabaseHas("world_species_techs", db.Values{
+		"game_id":    game.ID,
+		"species_id": speciesList[0].ID,
+		"tech":       models.TechMA,
+		"turn_no":    0,
+		"level":      models.DefaultStartingMA,
+		"init_level": models.DefaultStartingMA,
+	})
+	client.AssertDatabaseHas("world_species_techs", db.Values{
+		"game_id":    game.ID,
+		"species_id": speciesList[0].ID,
+		"tech":       models.TechML,
+		"turn_no":    0,
+		"level":      0,
+		"init_level": 0,
+	})
+
 	// Resetting clears all Turn 0 preview tables and resets the seed.
 	client.ActingAs(&gm).
 		Delete(client.Route("games.galaxy.destroy", "game", &game)).
 		AssertRedirect(galaxyPath)
 
+	client.AssertDatabaseMissing("species", db.Values{"game_id": game.ID})
+	client.AssertDatabaseMissing("world_species", db.Values{"game_id": game.ID})
+	client.AssertDatabaseMissing("world_species_techs", db.Values{"game_id": game.ID})
 	client.AssertDatabaseMissing("world_systems", db.Values{"game_id": game.ID})
 	client.AssertDatabaseMissing("world_planets", db.Values{"game_id": game.ID})
 	client.AssertDatabaseMissing("world_planet_gases", db.Values{"game_id": game.ID})
@@ -124,6 +225,7 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 		Post(client.Route("games.galaxy.store", "game", &game), url.Values{
 			"seed":             {"987654"},
 			"species_capacity": {"15"},
+			"species_radius":   {"6"},
 		}).
 		AssertRedirect(galaxyPath)
 
@@ -133,6 +235,9 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 		"galaxy_radius": 20,
 		"star_count":    90,
 	})
+	client.AssertDatabaseCount("species", 15)
+	client.AssertDatabaseCount("world_species", 15)
+	client.AssertDatabaseCount("world_species_techs", 15*6)
 
 	client.ActingAs(&gm).
 		Post(client.Route("games.galaxy.commit", "game", &game), nil).
@@ -153,6 +258,7 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 			"galaxy_radius":    {"20"},
 			"star_count":       {"90"},
 			"species_capacity": {"15"},
+			"species_radius":   {"6"},
 		}).
 		AssertInvalid("seed")
 
@@ -195,6 +301,7 @@ func TestGalaxyWorkflowAuthorizationBoundaries(t *testing.T) {
 		"galaxy_radius":    {"20"},
 		"star_count":       {"90"},
 		"species_capacity": {"15"},
+		"species_radius":   {"6"},
 	}).AssertForbidden()
 	client.ActingAs(&player).Post(commitPath, nil).AssertForbidden()
 	client.ActingAs(&player).Delete(galaxyPath).AssertForbidden()

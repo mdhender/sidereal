@@ -147,18 +147,162 @@ func TestGenerateIsDeterministicAndRespectsInvariants(t *testing.T) {
 			t.Fatalf("template %d has %d home planets, want 1", wantPlanets, homeCount)
 		}
 	}
+
+	// Verify home system candidate tagging: exactly Species tagged, 3+ planets, no wormhole, no templates stamped yet, and strictly farther than SpeciesRadius.
+	var homes []galaxy.System
+	for _, s := range first.Systems {
+		if s.HomeSystem == 0 {
+			continue
+		}
+		if len(s.Planets) < galaxy.MinTemplatePlanets {
+			t.Fatalf("home system (%d,%d,%d) has only %d planets", s.X, s.Y, s.Z, len(s.Planets))
+		}
+		if s.WormHere != 0 {
+			t.Fatalf("home system (%d,%d,%d) has a wormhole", s.X, s.Y, s.Z)
+		}
+		for _, p := range s.Planets {
+			if p.Special != 0 {
+				t.Fatalf("home system (%d,%d,%d) orbit %d should not have template stamped during generation", s.X, s.Y, s.Z, p.Orbit)
+			}
+		}
+		homes = append(homes, s)
+	}
+	if len(homes) != opts.Species {
+		t.Fatalf("got %d tagged home systems, want %d", len(homes), opts.Species)
+	}
+	minDistSq := first.SpeciesRadius * first.SpeciesRadius
+	for i := range homes {
+		for j := i + 1; j < len(homes); j++ {
+			dx := homes[i].X - homes[j].X
+			dy := homes[i].Y - homes[j].Y
+			dz := homes[i].Z - homes[j].Z
+			if dx*dx+dy*dy+dz*dz <= minDistSq {
+				t.Fatalf("home systems %d and %d are within species radius %d (dist^2=%d)", i, j, first.SpeciesRadius, dx*dx+dy*dy+dz*dz)
+			}
+		}
+	}
 }
 
 func TestValidateBoundsChecksSeedRangesAndDensity(t *testing.T) {
-	if _, err := galaxy.Generate(0, galaxy.Options{Species: 15, Stars: 90, Radius: 20}); !errors.Is(err, galaxy.ErrSeedZero) {
+	if _, err := galaxy.Generate(0, galaxy.Options{Species: 15, SpeciesRadius: 6, Stars: 90, Radius: 20}); !errors.Is(err, galaxy.ErrSeedZero) {
 		t.Fatalf("seed 0: got %v, want ErrSeedZero", err)
 	}
 
-	if err := galaxy.ValidateBounds(galaxy.Options{Species: 15, Stars: 500, Radius: 6}); !errors.Is(err, galaxy.ErrTooCrowded) {
+	if err := galaxy.ValidateBounds(galaxy.Options{Species: 15, SpeciesRadius: 3, Stars: 500, Radius: 6}); !errors.Is(err, galaxy.ErrTooCrowded) {
 		t.Fatalf("too crowded: got %v, want ErrTooCrowded", err)
 	}
 
-	if err := galaxy.ValidateBounds(galaxy.Options{Species: 15, Stars: 12, Radius: 50}); !errors.Is(err, galaxy.ErrTooSparse) {
+	if err := galaxy.ValidateBounds(galaxy.Options{Species: 15, SpeciesRadius: 6, Stars: 12, Radius: 50}); !errors.Is(err, galaxy.ErrTooSparse) {
 		t.Fatalf("too sparse: got %v, want ErrTooSparse", err)
+	}
+
+	if err := galaxy.ValidateBounds(galaxy.Options{Species: 15, SpeciesRadius: 11, Stars: 90, Radius: 20}); !errors.Is(err, galaxy.ErrSpeciesRadiusOutOfRange) {
+		t.Fatalf("species radius > radius/2: got %v, want ErrSpeciesRadiusOutOfRange", err)
+	}
+}
+
+func TestGenerateReturnsPlacementErrorWhenHomeSystemsCannotFit(t *testing.T) {
+	_, err := galaxy.Generate(197721, galaxy.Options{
+		Species:       40,
+		SpeciesRadius: 10,
+		Stars:         90,
+		Radius:        20,
+	})
+	var placementErr *galaxy.HomeSystemPlacementError
+	if !errors.As(err, &placementErr) {
+		t.Fatalf("expected HomeSystemPlacementError, got %v", err)
+	}
+	if placementErr.Requested != 40 || placementErr.SpeciesRadius != 10 {
+		t.Fatalf("unexpected placement error details: %+v", placementErr)
+	}
+	if placementErr.Placed >= placementErr.Requested {
+		t.Fatalf("expected fewer placed than requested: %+v", placementErr)
+	}
+}
+
+func TestApplyHomeTemplateVariesPlanetsAndPreservesSpecialAndGasSum(t *testing.T) {
+	gen, err := galaxy.Generate(197721, galaxy.Options{Species: 8, SpeciesRadius: 6, Stars: 48, Radius: 16})
+	if err != nil {
+		t.Fatalf("generate failed: %v", err)
+	}
+
+	tpl := gen.Templates[2] // 5-planet template
+	varied := galaxy.ApplyHomeTemplate(197721, tpl.Planets)
+	if len(varied) != len(tpl.Planets) {
+		t.Fatalf("got %d planets, want %d", len(varied), len(tpl.Planets))
+	}
+
+	homeCount := 0
+	for i, p := range varied {
+		if p.Special != tpl.Planets[i].Special {
+			t.Fatalf("planet %d special changed from %d to %d", i, tpl.Planets[i].Special, p.Special)
+		}
+		if p.Special == 1 {
+			homeCount++
+		}
+		if p.PressureClass > 0 {
+			sum := 0
+			for _, g := range p.Gases {
+				sum += g.Percent
+			}
+			if sum != 100 {
+				t.Fatalf("planet %d varied gases sum to %d, want 100", i, sum)
+			}
+		}
+	}
+	if homeCount != 1 {
+		t.Fatalf("expected 1 home planet after applying template, got %d", homeCount)
+	}
+}
+
+func TestComputeSpeciesHomeAssignmentIsDeterministicAndValid(t *testing.T) {
+	gen, err := galaxy.Generate(197721, galaxy.Options{Species: 8, SpeciesRadius: 6, Stars: 48, Radius: 16})
+	if err != nil {
+		t.Fatalf("generate failed: %v", err)
+	}
+
+	tpl := gen.Templates[2] // 5-planet template
+	first, err := galaxy.ComputeSpeciesHomeAssignment(555123, tpl.Planets, 10, 10)
+	if err != nil {
+		t.Fatalf("compute assignment failed: %v", err)
+	}
+	second, err := galaxy.ComputeSpeciesHomeAssignment(555123, tpl.Planets, 10, 10)
+	if err != nil {
+		t.Fatalf("second compute assignment failed: %v", err)
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Fatal("expected deterministic species home assignment for same seed")
+	}
+
+	if first.RequiredGas != galaxy.GasO2 {
+		t.Fatalf("required gas got %d, want O2 (%d)", first.RequiredGas, galaxy.GasO2)
+	}
+	if first.RequiredGasMin < 1 || first.RequiredGasMax > 100 || first.RequiredGasMin > first.RequiredGasMax {
+		t.Fatalf("invalid O2 range: %d..%d", first.RequiredGasMin, first.RequiredGasMax)
+	}
+	if len(first.NeutralGases) != 6 || len(first.PoisonGases) != 6 {
+		t.Fatalf("expected 6 neutral and 6 poison gases, got %d and %d", len(first.NeutralGases), len(first.PoisonGases))
+	}
+	seen := map[int]bool{first.RequiredGas: true}
+	for _, g := range first.NeutralGases {
+		if seen[g] {
+			t.Fatalf("duplicate gas %d in neutral gases", g)
+		}
+		seen[g] = true
+	}
+	for _, g := range first.PoisonGases {
+		if seen[g] {
+			t.Fatalf("duplicate gas %d in poison gases", g)
+		}
+		seen[g] = true
+	}
+	if len(seen) != 13 {
+		t.Fatalf("expected all 13 gases partitioned, got %d", len(seen))
+	}
+	if first.MIBase <= 0 || first.MABase <= 0 || first.HPOriginalBase != first.MIBase+first.MABase {
+		t.Fatalf("unexpected starting economy: mi=%d ma=%d orig=%d", first.MIBase, first.MABase, first.HPOriginalBase)
+	}
+	if first.PopUnits != 1500 || first.Shipyards != 1 {
+		t.Fatalf("unexpected starting homeworld stats: pop=%d shipyards=%d", first.PopUnits, first.Shipyards)
 	}
 }

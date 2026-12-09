@@ -22,6 +22,7 @@ type StoreGalaxy struct {
 	GalaxyRadius    *int   `json:"galaxy_radius"`
 	StarCount       *int   `json:"star_count"`
 	SpeciesCapacity int    `json:"species_capacity"`
+	SpeciesRadius   int    `json:"species_radius"`
 	LessCrowded     bool   `json:"less_crowded"`
 }
 
@@ -31,6 +32,7 @@ func (f *StoreGalaxy) Rules() validation.Rules {
 		rule.Field(&f.GalaxyRadius, rule.Func(validateOptionalRange(galaxy.MinRadius, galaxy.MaxRadius))),
 		rule.Field(&f.StarCount, rule.Func(validateOptionalRange(galaxy.MinStars, galaxy.MaxStars))),
 		rule.Field(&f.SpeciesCapacity, rule.Required, rule.Between(galaxy.MinSpecies, galaxy.MaxSpecies)),
+		rule.Field(&f.SpeciesRadius, rule.Required, rule.Between(galaxy.MinSpeciesRadius, galaxy.MaxRadius/2)),
 	)
 }
 
@@ -86,9 +88,11 @@ func Store(r *web.Request) *web.Response {
 		GalaxyRadius:    radius,
 		StarCount:       stars,
 		SpeciesCapacity: form.SpeciesCapacity,
+		SpeciesRadius:   form.SpeciesRadius,
 		LessCrowded:     form.LessCrowded,
 	})
 	if err != nil {
+		var placementErr *galaxy.HomeSystemPlacementError
 		switch {
 		case errors.Is(err, actions.ErrGalaxyLocked):
 			return web.Invalid("seed", "This galaxy has already been committed and cannot be regenerated.")
@@ -96,6 +100,8 @@ func Store(r *web.Request) *web.Response {
 			return web.Invalid("seed", "The seed must be a positive integer.")
 		case errors.Is(err, galaxy.ErrSpeciesOutOfRange):
 			return web.Invalid("species_capacity", "Species capacity must be between 1 and 100.")
+		case errors.Is(err, galaxy.ErrSpeciesRadiusOutOfRange):
+			return web.Invalid("species_radius", "Minimum distance between home systems must be between 1 and half the galaxy radius.")
 		case errors.Is(err, galaxy.ErrStarsOutOfRange):
 			return web.Invalid("star_count", "Star count must be between 12 and 1000.")
 		case errors.Is(err, galaxy.ErrRadiusOutOfRange):
@@ -104,6 +110,8 @@ func Store(r *web.Request) *web.Response {
 			return web.Invalid("star_count", "Too crowded: increase the galaxy radius or reduce the star count (volume/stars must be at least 50).")
 		case errors.Is(err, galaxy.ErrTooSparse):
 			return web.Invalid("star_count", "Too sparse: reduce the galaxy radius or increase the star count (volume/stars must be at most 3200).")
+		case errors.As(err, &placementErr):
+			return web.Invalid("species_radius", placementErr.Error()+". Lower the minimum distance, reduce species capacity, increase star count, or try another seed.")
 		default:
 			return web.Fail(err)
 		}

@@ -3,6 +3,8 @@ package feature_test
 import (
 	"fmt"
 	"net/url"
+	"strconv"
+	"strings"
 	"testing"
 
 	"go.laravel.com/db"
@@ -114,4 +116,107 @@ func TestPlayerCannotCreateGamesAndNonMembersGetNotFound(t *testing.T) {
 	// Admins can view and manage any game.
 	client.ActingAs(&admin).Get(client.Route("games.show", "game", &game)).AssertOK()
 	client.ActingAs(&admin).Get(client.Route("games.edit", "game", &game)).AssertOK()
+}
+
+func TestPlayerSeesGameMasterContactInfoButNotFellowPlayers(t *testing.T) {
+	client := tests.New(t)
+	gm := client.Create(factories.User.State(factories.GameMaster), func(u *models.User) {
+		u.Name = "Gamemaster Ada"
+		u.Email = "ada-gm@example.com"
+	})
+	player1 := client.Create(factories.User.State(factories.Player), func(u *models.User) {
+		u.Name = "Player One Secret"
+		u.Email = "p1-secret@example.com"
+	})
+	player2 := client.Create(factories.User.State(factories.Player), func(u *models.User) {
+		u.Name = "Player Two Secret"
+		u.Email = "p2-secret@example.com"
+	})
+
+	game := createGameWithMaster(t, client, gm)
+	for _, u := range []models.User{player1, player2} {
+		membership := models.GameUser{GameID: game.ID, UserID: u.ID, Role: models.GameRolePlayer}
+		if err := model.Create(client.Context(), &membership); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	showPath := client.Route("games.show", "game", &game)
+
+	// Before species assignment: player1 sees GM's real name/email, but player2 is Unknown Species / Unknown Email.
+	res := client.ActingAs(&player1).Get(showPath).AssertOK().AssertInertia("Games/Show")
+	body := res.Body
+	if !strings.Contains(body, "Gamemaster Ada") || !strings.Contains(body, "ada-gm@example.com") {
+		t.Fatal("expected player to see GM name and email")
+	}
+	if strings.Contains(body, "Player Two Secret") || strings.Contains(body, "p2-secret@example.com") {
+		t.Fatal("fellow player's real name or email leaked to player")
+	}
+	if !strings.Contains(body, "Unknown Species") || !strings.Contains(body, "Unknown Email") {
+		t.Fatal("expected unassigned fellow player to appear as Unknown Species / Unknown Email")
+	}
+
+	// GM still sees everyone's real name and email.
+	gmBody := client.ActingAs(&gm).Get(showPath).AssertOK().Body
+	if !strings.Contains(gmBody, "Player Two Secret") || !strings.Contains(gmBody, "p2-secret@example.com") {
+		t.Fatal("expected GM to see fellow player's real name and email")
+	}
+
+	// Generate & commit galaxy, assign player2 to a species, and have player2 rename it.
+	client.ActingAs(&gm).
+		Post(client.Route("games.galaxy.store", "game", &game), url.Values{
+			"seed":             {"197721"},
+			"galaxy_radius":    {"16"},
+			"star_count":       {"48"},
+			"species_capacity": {"8"},
+			"species_radius":   {"6"},
+		}).
+		AssertRedirect(client.Route("games.galaxy.show", "game", &game))
+	client.ActingAs(&gm).
+		Post(client.Route("games.galaxy.commit", "game", &game), nil).
+		AssertRedirect(client.Route("games.galaxy.show", "game", &game))
+
+	sp, err := model.Query[models.Species]().WhereEq("game_id", game.ID).OrderBy("species_no").First(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	homeSys, err := db.Table("world_systems").
+		WhereEq("game_id", game.ID).
+		WhereEq("home_system", 1).
+		First[models.WorldSystem](client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client.ActingAs(&gm).
+		Post(client.Route("games.species.assignment.store", "game", &game, "species", &sp), url.Values{
+			"user_id": {strconv.FormatInt(player2.ID, 10)},
+			"x":       {strconv.Itoa(homeSys.X)},
+			"y":       {strconv.Itoa(homeSys.Y)},
+			"z":       {strconv.Itoa(homeSys.Z)},
+			"seed":    {"424242"},
+		}).
+		AssertRedirect(client.Route("games.species.index", "game", &game))
+
+	client.ActingAs(&player2).
+		Patch(client.Route("games.species.update", "game", &game, "species", &sp), url.Values{
+			"name":           {"Vega Consortium"},
+			"govt_name":      {"Vega Senate"},
+			"govt_type":      {"Oligarchy"},
+			"homeworld_name": {"Vega Prime"},
+			"ml":             {"3"},
+			"gv":             {"4"},
+			"ls":             {"4"},
+			"bi":             {"4"},
+		}).
+		AssertRedirect(client.Route("games.species.edit", "game", &game, "species", &sp))
+
+	// Now player1 sees player2's species name ("Vega Consortium") and still "Unknown Email" (no real name/email).
+	afterBody := client.ActingAs(&player1).Get(showPath).AssertOK().Body
+	if !strings.Contains(afterBody, "Vega Consortium") || !strings.Contains(afterBody, "Unknown Email") {
+		t.Fatal("expected player1 to see fellow player's species name and Unknown Email")
+	}
+	if strings.Contains(afterBody, "Player Two Secret") || strings.Contains(afterBody, "p2-secret@example.com") {
+		t.Fatal("fellow player's real name or email leaked after species assignment")
+	}
 }

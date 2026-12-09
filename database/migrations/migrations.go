@@ -17,4 +17,5 @@ var All = []db.Migration{
 	{Name: "2026_12_04_000009_create_world_tables", Run: createWorldTables},
 	{Name: "2026_12_04_000010_create_knowledge_tables", Run: createKnowledgeTables},
 	{Name: "2026_12_04_000011_add_galaxy_committed_at_to_games_table", Run: addGalaxyCommittedAtToGamesTable},
+	{Name: "2026_12_09_000012_add_species_radius_to_games_table", Run: addSpeciesRadiusToGamesTable},
 }

@@ -1,6 +1,6 @@
 import { Form, Link } from '@inertiajs/react';
 import AppLayout from '../../layouts/AppLayout';
-import { formatRole, type GalaxySummary, type Game, type GameMember, type User } from '../../types';
+import { formatRole, type GalaxySummary, type Game, type GameMember, type Species, type User } from '../../types';
 
 type GamesShowProps = {
     game: Game;
@@ -8,6 +8,7 @@ type GamesShowProps = {
     canManage: boolean;
     availableUsers: User[];
     galaxySummary: GalaxySummary;
+    playerSpecies: Species | null;
 };
 
 function galaxyStatusLabel(state: GalaxySummary['state']): string {
@@ -25,7 +26,14 @@ function galaxyStatusLabel(state: GalaxySummary['state']): string {
     }
 }
 
-export default function Show({ game, members, canManage, availableUsers, galaxySummary }: GamesShowProps) {
+export default function Show({
+    game,
+    members,
+    canManage,
+    availableUsers,
+    galaxySummary,
+    playerSpecies,
+}: GamesShowProps) {
     return (
         <AppLayout title={game.name}>
             <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
@@ -82,6 +90,43 @@ export default function Show({ game, members, canManage, availableUsers, galaxyS
                         className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                     >
                         {galaxySummary.state === 'unconfigured' ? 'Open Galaxy Setup' : 'Open Galaxy'}
+                    </Link>
+                </div>
+            )}
+
+            {canManage && (
+                <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white p-5">
+                    <div>
+                        <h2 className="text-base font-semibold text-slate-900">Species &amp; Homeworlds</h2>
+                        <p className="mt-1 text-sm text-slate-600">
+                            {galaxySummary.species_count > 0
+                                ? `${galaxySummary.species_count} species slots · Assign players and potential home systems.`
+                                : 'Generate and commit a galaxy to create species slots.'}
+                        </p>
+                    </div>
+                    <Link
+                        href={`/games/${game.id}/species`}
+                        className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                        Manage Species
+                    </Link>
+                </div>
+            )}
+
+            {playerSpecies && !game.launched_at && (
+                <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-emerald-200 bg-emerald-50 p-5">
+                    <div>
+                        <h2 className="text-base font-semibold text-emerald-950">Your Species</h2>
+                        <p className="mt-1 text-sm text-emerald-800">
+                            You have been assigned to Species #{playerSpecies.species_no}. Configure your species name,
+                            government, homeworld name, and starting tech levels before launch.
+                        </p>
+                    </div>
+                    <Link
+                        href={`/games/${game.id}/species/${playerSpecies.id}/edit`}
+                        className="rounded-md bg-emerald-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+                    >
+                        Configure Species
                     </Link>
                 </div>
             )}
@@ -162,8 +207,8 @@ export default function Show({ game, members, canManage, availableUsers, galaxyS
                     <tbody className="divide-y divide-slate-200">
                         {members.map((member) => (
                             <tr key={member.id}>
-                                <td className="px-4 py-3 font-medium text-slate-900">{member.user?.name ?? '—'}</td>
-                                <td className="px-4 py-3 text-slate-600">{member.user?.email ?? '—'}</td>
+                                <td className="px-4 py-3 font-medium text-slate-900">{member.name}</td>
+                                <td className="px-4 py-3 text-slate-600">{member.email}</td>
                                 <td className="px-4 py-3">
                                     {canManage ? (
                                         <Form

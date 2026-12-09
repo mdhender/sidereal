@@ -16,11 +16,14 @@ import (
 	"app/handlers/gamegalaxycommits"
 	"app/handlers/gamegalaxytemplates"
 	"app/handlers/games"
+	"app/handlers/gamespecies"
 	"app/handlers/gameusers"
 	"app/handlers/impersonations"
 	"app/handlers/invitationacceptances"
 	"app/handlers/invitations"
 	"app/handlers/sessions"
+	"app/handlers/speciesassignmentpreviews"
+	"app/handlers/speciesassignments"
 	"app/handlers/templateregenerations"
 	"app/handlers/welcome"
 )
@@ -62,6 +65,12 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Get("/games/{game}/galaxy/templates", gamegalaxytemplates.Index).Name("games.galaxy.templates.index")
 		route.Patch("/games/{game}/galaxy/templates/{numPlanets}/{orbit}", gamegalaxytemplates.Update).Name("games.galaxy.templates.update")
 		route.Post("/games/{game}/galaxy/templates/{numPlanets}/regenerate", templateregenerations.Store).Name("games.galaxy.templates.regenerate")
+
+		route.Get("/games/{game}/species", gamespecies.Index).Name("games.species.index")
+		route.Post("/games/{game}/species/{species}/assignment/preview", speciesassignmentpreviews.Store).Name("games.species.assignment.preview")
+		route.Post("/games/{game}/species/{species}/assignment", speciesassignments.Store).Name("games.species.assignment.store")
+		route.Get("/games/{game}/species/{species}/edit", gamespecies.Edit).Name("games.species.edit")
+		route.Patch("/games/{game}/species/{species}", gamespecies.Update).Name("games.species.update")
 
 		route.Get("/admin", admindashboard.Show).Name("admin.show")
 		route.Get("/admin/users", adminusers.Index).Name("admin.users.index")
