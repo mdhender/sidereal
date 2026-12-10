@@ -32,7 +32,7 @@ type ProductionEditorProps = {
     editable: boolean;
     onAddOrder: (order: Omit<OrderEntry, 'seq'>) => void;
     onRemoveOrder: (clientId: string) => void;
-    onMoveOrder: (clientId: string, direction: 'up' | 'down', scopeColonyIdx: number) => void;
+    onMoveOrder: (clientId: string, direction: 'up' | 'down', scopeColonyIdx: number | null) => void;
 };
 
 type FundingMode = 'planet_and_eu' | 'planet_only' | 'cap';
@@ -1002,6 +1002,206 @@ function ColonyProductionCard({
     );
 }
 
+function ProductionDiplomacyCard({
+    workbench,
+    diplomacyOrders,
+    editable,
+    issuesByOrderId,
+    onAddOrder,
+    onRemoveOrder,
+    onMoveOrder,
+}: {
+    workbench: OrderWorkbenchState;
+    diplomacyOrders: OrderEntry[];
+    editable: boolean;
+    issuesByOrderId: Map<number, OrderValidationIssue[]>;
+    onAddOrder: (order: Omit<OrderEntry, 'seq'>) => void;
+    onRemoveOrder: (clientId: string) => void;
+    onMoveOrder: (clientId: string, direction: 'up' | 'down', scopeColonyIdx: number | null) => void;
+}) {
+    const { known_species } = workbench;
+    const [kind, setKind] = useState<'ally' | 'enemy' | 'neutral'>(known_species.length > 0 ? 'ally' : 'enemy');
+    const [targetVal, setTargetVal] = useState<string>(known_species[0] ? String(known_species[0].species_id) : 'all');
+    const [formError, setFormError] = useState<string | null>(null);
+
+    const allowAll = kind === 'enemy' || kind === 'neutral';
+    const effectiveTarget =
+        allowAll && (targetVal === 'all' || targetVal === '')
+            ? 'all'
+            : known_species.some((sp) => String(sp.species_id) === targetVal)
+              ? targetVal
+              : allowAll
+                ? 'all'
+                : known_species[0]
+                  ? String(known_species[0].species_id)
+                  : '';
+
+    function handleAdd() {
+        setFormError(null);
+        if (kind === 'ally') {
+            const id = Number.parseInt(effectiveTarget, 10);
+            if (Number.isNaN(id)) {
+                setFormError('Select a met species to declare as an ally.');
+                return;
+            }
+            onAddOrder({ phase: 'production', kind: 'ally', target_species_id: id });
+            return;
+        }
+        if (effectiveTarget === 'all' || effectiveTarget === '') {
+            onAddOrder({ phase: 'production', kind, target_species_id: null });
+            return;
+        }
+        const id = Number.parseInt(effectiveTarget, 10);
+        if (Number.isNaN(id)) {
+            setFormError('Select a target species or All species.');
+            return;
+        }
+        onAddOrder({ phase: 'production', kind, target_species_id: id });
+    }
+
+    return (
+        <section className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <Subheading>Production Diplomacy Declarations</Subheading>
+                    <Text className="mt-0.5 text-xs">
+                        Optional Ally, Enemy, or Neutral declarations that take effect during Production
+                        (colony-independent).
+                    </Text>
+                </div>
+                <Badge color="zinc">
+                    {diplomacyOrders.length} {diplomacyOrders.length === 1 ? 'declaration' : 'declarations'}
+                </Badge>
+            </div>
+
+            {diplomacyOrders.length > 0 && (
+                <ol className="mt-4 divide-y divide-zinc-200 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
+                    {diplomacyOrders.map((ord, idx) => {
+                        const rowIssues = ord.id ? (issuesByOrderId.get(ord.id) ?? []) : [];
+                        const hasError = rowIssues.some((i) => i.severity === 'error');
+                        return (
+                            <li
+                                key={ord.client_id ?? ord.id ?? idx}
+                                className={`px-3.5 py-2.5 ${hasError ? 'bg-red-50/50 dark:bg-red-950/20' : ''}`}
+                            >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2">
+                                        <span className="font-mono text-xs text-zinc-400">{idx + 1}.</span>
+                                        <Badge color="emerald">Diplomacy</Badge>
+                                        <span className="font-mono text-xs text-zinc-900 dark:text-zinc-100">
+                                            {formatOrderLine(ord, workbench)}
+                                        </span>
+                                    </div>
+                                    {editable && ord.client_id && (
+                                        <div className="flex items-center gap-1">
+                                            <button
+                                                type="button"
+                                                disabled={idx === 0}
+                                                onClick={() => onMoveOrder(ord.client_id!, 'up', null)}
+                                                className="rounded p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 dark:hover:bg-zinc-800 dark:hover:text-white"
+                                                aria-label="Move declaration up"
+                                            >
+                                                <ArrowUpIcon className="size-4" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                disabled={idx === diplomacyOrders.length - 1}
+                                                onClick={() => onMoveOrder(ord.client_id!, 'down', null)}
+                                                className="rounded p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-30 dark:hover:bg-zinc-800 dark:hover:text-white"
+                                                aria-label="Move declaration down"
+                                            >
+                                                <ArrowDownIcon className="size-4" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => onRemoveOrder(ord.client_id!)}
+                                                className="rounded p-1 text-zinc-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                                                aria-label="Remove declaration"
+                                            >
+                                                <TrashIcon className="size-4" />
+                                            </button>
+                                        </div>
+                                    )}
+                                </div>
+                                {rowIssues.length > 0 && (
+                                    <div className="mt-1.5 space-y-1 pl-5">
+                                        {rowIssues.map((iss, i) => (
+                                            <p
+                                                key={i}
+                                                className={`flex items-center gap-1.5 text-xs ${
+                                                    iss.severity === 'error'
+                                                        ? 'text-red-700 dark:text-red-300'
+                                                        : 'text-amber-700 dark:text-amber-300'
+                                                }`}
+                                            >
+                                                {iss.severity === 'error' ? (
+                                                    <ExclamationCircleIcon className="size-3.5 shrink-0" />
+                                                ) : (
+                                                    <ExclamationTriangleIcon className="size-3.5 shrink-0" />
+                                                )}
+                                                <span>{iss.message}</span>
+                                            </p>
+                                        ))}
+                                    </div>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ol>
+            )}
+
+            {editable && (
+                <>
+                    <Divider className="my-4" soft />
+                    <div className="grid gap-3 sm:grid-cols-3">
+                        <Field>
+                            <Label>Declaration</Label>
+                            <Select
+                                value={kind}
+                                onChange={(e) => {
+                                    setKind(e.target.value as 'ally' | 'enemy' | 'neutral');
+                                    setFormError(null);
+                                }}
+                            >
+                                <option value="ally" disabled={known_species.length === 0}>
+                                    Ally {known_species.length === 0 ? '(no met species)' : ''}
+                                </option>
+                                <option value="enemy">Enemy</option>
+                                <option value="neutral">Neutral</option>
+                            </Select>
+                        </Field>
+                        <Field className="sm:col-span-2">
+                            <Label>Target Species</Label>
+                            <Select value={effectiveTarget} onChange={(e) => setTargetVal(e.target.value)}>
+                                {allowAll && <option value="all">All species (0)</option>}
+                                {known_species.map((sp) => (
+                                    <option key={sp.species_id} value={String(sp.species_id)}>
+                                        SP {sp.name} (#{sp.species_no}) — currently {sp.relation}
+                                    </option>
+                                ))}
+                            </Select>
+                        </Field>
+                    </div>
+                    {formError && (
+                        <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400">{formError}</p>
+                    )}
+                    <div className="mt-3 flex justify-end">
+                        <Button
+                            type="button"
+                            outline
+                            onClick={handleAdd}
+                            disabled={kind === 'ally' && known_species.length === 0}
+                        >
+                            <PlusIcon />
+                            Add Declaration
+                        </Button>
+                    </div>
+                </>
+            )}
+        </section>
+    );
+}
+
 export function ProductionEditor({
     workbench,
     orders,
@@ -1021,6 +1221,7 @@ export function ProductionEditor({
     }
 
     const productionOrders = orders.filter((o) => o.phase === 'production');
+    const diplomacyOrders = productionOrders.filter((o) => ['ally', 'enemy', 'neutral'].includes(o.kind.toLowerCase()));
 
     if (workbench.colonies.length === 0) {
         return (
@@ -1034,7 +1235,10 @@ export function ProductionEditor({
         <div className="space-y-5">
             {workbench.colonies.map((colony) => {
                 const colonyOrders = productionOrders.filter(
-                    (o) => (o.producing_nampla_idx ?? o.nampla_idx) === colony.idx && o.kind !== 'production',
+                    (o) =>
+                        (o.producing_nampla_idx ?? o.nampla_idx) === colony.idx &&
+                        o.kind !== 'production' &&
+                        !['ally', 'enemy', 'neutral'].includes(o.kind.toLowerCase()),
                 );
                 const colonyBudget = budget.byColony[colony.idx] ?? {
                     colonyIdx: colony.idx,
@@ -1067,6 +1271,18 @@ export function ProductionEditor({
                     />
                 );
             })}
+
+            {(workbench.known_species.length > 0 || diplomacyOrders.length > 0 || editable) && (
+                <ProductionDiplomacyCard
+                    workbench={workbench}
+                    diplomacyOrders={diplomacyOrders}
+                    editable={editable}
+                    issuesByOrderId={issuesByOrderId}
+                    onAddOrder={onAddOrder}
+                    onRemoveOrder={onRemoveOrder}
+                    onMoveOrder={onMoveOrder}
+                />
+            )}
         </div>
     );
 }

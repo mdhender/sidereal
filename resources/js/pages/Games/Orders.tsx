@@ -17,6 +17,7 @@ import { Heading, Subheading } from '@/components/catalyst/heading';
 import { Text } from '@/components/catalyst/text';
 import { computeWorkbenchBudget, formatOrderLine } from '@/components/orders/calculations';
 import { JumpsEditor } from '@/components/orders/JumpsEditor';
+import { PhaseSequenceEditor } from '@/components/orders/PhaseSequenceEditor';
 import { ProductionEditor } from '@/components/orders/ProductionEditor';
 import { ReviewPreview } from '@/components/orders/ReviewPreview';
 import { SpeciesContextSidebar } from '@/components/orders/SpeciesContextSidebar';
@@ -31,13 +32,13 @@ type GamesOrdersProps = {
 
 type ActiveTab = OrderPhase | 'review';
 
-const PHASE_TABS: { key: OrderPhase; label: string; shortLabel: string; phase1Ready: boolean }[] = [
-    { key: 'combat', label: '1. Combat', shortLabel: 'Combat', phase1Ready: false },
-    { key: 'pre_departure', label: '2. Pre-Departure', shortLabel: 'Pre-Dep', phase1Ready: false },
-    { key: 'jumps', label: '3. Jumps', shortLabel: 'Jumps', phase1Ready: true },
-    { key: 'production', label: '4. Production', shortLabel: 'Production', phase1Ready: true },
-    { key: 'post_arrival', label: '5. Post-Arrival', shortLabel: 'Post-Arr', phase1Ready: false },
-    { key: 'strikes', label: '6. Strikes', shortLabel: 'Strikes', phase1Ready: false },
+const PHASE_TABS: { key: OrderPhase; label: string; shortLabel: string }[] = [
+    { key: 'combat', label: '1. Combat', shortLabel: 'Combat' },
+    { key: 'pre_departure', label: '2. Pre-Departure', shortLabel: 'Pre-Dep' },
+    { key: 'jumps', label: '3. Jumps', shortLabel: 'Jumps' },
+    { key: 'production', label: '4. Production', shortLabel: 'Production' },
+    { key: 'post_arrival', label: '5. Post-Arrival', shortLabel: 'Post-Arr' },
+    { key: 'strikes', label: '6. Strikes', shortLabel: 'Strikes' },
 ];
 
 function attachClientIds(entries: OrderEntry[], counter: { current: number }): OrderEntry[] {
@@ -172,15 +173,19 @@ export default function Orders({ game, workbench, canManage }: GamesOrdersProps)
         setHasUnsavedChanges(true);
     }
 
-    function handleMoveProductionOrder(clientId: string, direction: 'up' | 'down', scopeColonyIdx: number) {
+    function handleMoveProductionOrder(clientId: string, direction: 'up' | 'down', scopeColonyIdx: number | null) {
         setOrders((prev) => {
             const matchingIndices: number[] = [];
             prev.forEach((o, i) => {
-                if (
-                    o.phase === 'production' &&
-                    o.kind !== 'production' &&
-                    (o.producing_nampla_idx ?? o.nampla_idx) === scopeColonyIdx
-                ) {
+                if (o.phase !== 'production' || o.kind === 'production') {
+                    return;
+                }
+                const isDip = ['ally', 'enemy', 'neutral'].includes(o.kind.toLowerCase());
+                if (scopeColonyIdx === null) {
+                    if (isDip) {
+                        matchingIndices.push(i);
+                    }
+                } else if (!isDip && (o.producing_nampla_idx ?? o.nampla_idx) === scopeColonyIdx) {
                     matchingIndices.push(i);
                 }
             });
@@ -201,11 +206,16 @@ export default function Orders({ game, workbench, canManage }: GamesOrdersProps)
         setHasUnsavedChanges(true);
     }
 
-    function handleMoveJumpOrder(clientId: string, direction: 'up' | 'down') {
+    function handleMovePhaseOrder(
+        phase: OrderPhase,
+        clientId: string,
+        direction: 'up' | 'down',
+        excludeKinds: string[] = [],
+    ) {
         setOrders((prev) => {
             const matchingIndices: number[] = [];
             prev.forEach((o, i) => {
-                if (o.phase === 'jumps') {
+                if (o.phase === phase && !excludeKinds.includes(o.kind.toLowerCase())) {
                     matchingIndices.push(i);
                 }
             });
@@ -222,6 +232,25 @@ export default function Orders({ game, workbench, canManage }: GamesOrdersProps)
             const idxB = matchingIndices[targetPos];
             [next[idxA], next[idxB]] = [next[idxB], next[idxA]];
             return next;
+        });
+        setHasUnsavedChanges(true);
+    }
+
+    function handleToggleAuto(enabled: boolean) {
+        setOrders((prev) => {
+            const withoutAuto = prev.filter((o) => !(o.phase === 'post_arrival' && o.kind.toLowerCase() === 'auto'));
+            if (!enabled) {
+                return withoutAuto;
+            }
+            return [
+                ...withoutAuto,
+                {
+                    phase: 'post_arrival',
+                    kind: 'auto',
+                    seq: withoutAuto.filter((o) => o.phase === 'post_arrival').length + 1,
+                    client_id: `ord-${++idCounter.current}`,
+                },
+            ];
         });
         setHasUnsavedChanges(true);
     }
@@ -511,6 +540,20 @@ export default function Orders({ game, workbench, canManage }: GamesOrdersProps)
 
             <div className="mt-6 grid gap-6 lg:grid-cols-12">
                 <div className="lg:col-span-8">
+                    {activeTab === 'pre_departure' && (
+                        <PhaseSequenceEditor
+                            key="pre_departure"
+                            phase="pre_departure"
+                            workbench={workbench}
+                            orders={orders}
+                            budget={budget}
+                            editable={isEditable}
+                            onAddOrder={handleAddOrder}
+                            onRemoveOrder={handleRemoveOrder}
+                            onMoveOrder={(clientId, dir) => handleMovePhaseOrder('pre_departure', clientId, dir)}
+                        />
+                    )}
+
                     {activeTab === 'production' && (
                         <ProductionEditor
                             workbench={workbench}
@@ -531,7 +574,24 @@ export default function Orders({ game, workbench, canManage }: GamesOrdersProps)
                             editable={isEditable}
                             onAddOrder={handleAddOrder}
                             onRemoveOrder={handleRemoveOrder}
-                            onMoveOrder={handleMoveJumpOrder}
+                            onMoveOrder={(clientId, dir) => handleMovePhaseOrder('jumps', clientId, dir)}
+                        />
+                    )}
+
+                    {activeTab === 'post_arrival' && (
+                        <PhaseSequenceEditor
+                            key="post_arrival"
+                            phase="post_arrival"
+                            workbench={workbench}
+                            orders={orders}
+                            budget={budget}
+                            editable={isEditable}
+                            onAddOrder={handleAddOrder}
+                            onRemoveOrder={handleRemoveOrder}
+                            onMoveOrder={(clientId, dir) =>
+                                handleMovePhaseOrder('post_arrival', clientId, dir, ['auto'])
+                            }
+                            onToggleAuto={handleToggleAuto}
                         />
                     )}
 
@@ -545,10 +605,7 @@ export default function Orders({ game, workbench, canManage }: GamesOrdersProps)
                         />
                     )}
 
-                    {(activeTab === 'combat' ||
-                        activeTab === 'pre_departure' ||
-                        activeTab === 'post_arrival' ||
-                        activeTab === 'strikes') && (
+                    {(activeTab === 'combat' || activeTab === 'strikes') && (
                         <section className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
                             <Subheading className="capitalize">{activeTab.replace('_', '-')} Phase</Subheading>
                             <Text className="mt-1">

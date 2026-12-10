@@ -11,7 +11,12 @@ import { Button } from '@/components/catalyst/button';
 import { Subheading } from '@/components/catalyst/heading';
 import { Text } from '@/components/catalyst/text';
 import type { OrderEntry, OrderPhase, OrderValidationIssue, OrderWorkbenchState } from '@/types';
-import { buildCanonicalPreviewText, formatOrderLine, type WorkbenchBudgetSummary } from './calculations';
+import {
+    buildCanonicalPreviewText,
+    collectDraftBuiltShips,
+    formatOrderLine,
+    type WorkbenchBudgetSummary,
+} from './calculations';
 
 type ReviewPreviewProps = {
     workbench: OrderWorkbenchState;
@@ -51,6 +56,11 @@ export function ReviewPreview({ workbench, orders, budget, hasUnsavedChanges, on
 
     const serverErrors = workbench.validation.errors;
     const serverWarnings = workbench.validation.warnings;
+
+    const builtShipRefs = new Map<string, string>();
+    for (const s of collectDraftBuiltShips(workbench, orders, 'post_arrival')) {
+        builtShipRefs.set(s.name.toUpperCase(), s.shipRef);
+    }
 
     function renderIssueRow(issue: OrderValidationIssue, idx: number) {
         const isErr = issue.severity === 'error';
@@ -259,9 +269,9 @@ export function ReviewPreview({ workbench, orders, budget, hasUnsavedChanges, on
                                             return (
                                                 <li
                                                     key={ord.client_id ?? ord.id ?? idx}
-                                                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-sm"
+                                                    className="px-3.5 py-2.5 text-sm"
                                                 >
-                                                    <div className="flex items-center gap-2.5">
+                                                    <div className="flex flex-wrap items-center gap-2.5">
                                                         <span className="font-mono text-xs text-zinc-400">
                                                             {idx + 1}.
                                                         </span>
@@ -271,9 +281,14 @@ export function ReviewPreview({ workbench, orders, budget, hasUnsavedChanges, on
                                                             </Badge>
                                                         )}
                                                         <span className="font-mono text-xs text-zinc-900 dark:text-zinc-100">
-                                                            {formatOrderLine(ord, workbench)}
+                                                            {formatOrderLine(ord, workbench, builtShipRefs)}
                                                         </span>
                                                     </div>
+                                                    {ord.kind.toLowerCase() === 'message' && ord.message_text && (
+                                                        <div className="mt-1.5 ml-6 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 font-mono text-xs whitespace-pre-wrap text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-300">
+                                                            {ord.message_text}
+                                                        </div>
+                                                    )}
                                                 </li>
                                             );
                                         })}

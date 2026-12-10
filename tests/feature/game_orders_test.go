@@ -459,3 +459,405 @@ func TestSubmittedProductionAndJumpOrdersExecuteThroughEngine(t *testing.T) {
 		t.Fatalf("expected Turn 2 Jump order to be accepted without error, got log:\n%s", turn2Report.EventLog)
 	}
 }
+
+func TestPhase2PreDeparturePostArrivalDiplomacyAndMessages(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	gm, game, assigned := setupLaunchedGameForTurnOne(t, client, 2)
+	sp1, sp2 := assigned[0], assigned[1]
+	player1, err := model.Find[models.User](ctx, *sp1.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ordersPath := client.Route("games.orders.show", "game", &game)
+	draftPath := client.Route("games.orders.draft.update", "game", &game)
+	submitPath := client.Route("games.orders.submission.store", "game", &game)
+
+	turn1, err := actions.FindTurnByNo(ctx, game.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Load SP1's home system so we can pick a real unnamed orbit to Name.
+	wbInitial, err := actions.LoadOrderWorkbench(ctx, &game, &turn1, &sp1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := wbInitial.Colonies[0]
+	var homePlanets []models.WorldPlanet
+	homePlanets, err = db.Table("world_planets").
+		WhereEq("game_id", game.ID).
+		WhereEq("x", home.X).
+		WhereEq("y", home.Y).
+		WhereEq("z", home.Z).
+		OrderBy("orbit").
+		Get[models.WorldPlanet](ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unnamedPN := 0
+	for _, pl := range homePlanets {
+		if pl.Orbit != home.PN {
+			unnamedPN = pl.Orbit
+			break
+		}
+	}
+	if unnamedPN == 0 {
+		t.Fatalf("expected at least one other planet in home system (%d,%d,%d)", home.X, home.Y, home.Z)
+	}
+
+	// 1. Before contact, diplomacy/messages targeting unmet SP2 and illegal homeworld/ZZZ orders must fail Tier 2 validation.
+	badOrders := []map[string]any{
+		{
+			"phase":             "pre_departure",
+			"kind":              "message",
+			"target_species_id": sp2.ID,
+			"message_text":      "Greetings!\n   zzz sneaky terminator\nAfter line",
+		},
+		{
+			"phase":      "pre_departure",
+			"kind":       "disband",
+			"nampla_idx": 0,
+		},
+		{
+			"phase":          "pre_departure",
+			"kind":           "install",
+			"dst_nampla_idx": 0,
+		},
+		{
+			"phase":      "post_arrival",
+			"kind":       "terraform",
+			"nampla_idx": 0,
+		},
+		{
+			"phase": "post_arrival",
+			"kind":  "tech",
+		},
+	}
+
+	client.ActingAs(&player1).
+		PutJSON(draftPath, map[string]any{"orders": badOrders}).
+		AssertRedirect(ordersPath)
+
+	wbBad, err := actions.LoadOrderWorkbench(ctx, &game, &turn1, &sp1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wbBad.Validation.Valid {
+		t.Fatalf("expected invalid Phase 2 draft to fail validation")
+	}
+	var errMsgs []string
+	for _, e := range wbBad.Validation.Errors {
+		errMsgs = append(errMsgs, e.Message)
+	}
+	joinedErrs := strings.Join(errMsgs, "\n")
+	for _, want := range []string{"ZZZ", "have met", "disband your homeworld", "healthy homeworld", "terraform your homeworld", "not allowed"} {
+		if !strings.Contains(joinedErrs, want) {
+			t.Fatalf("expected validation errors to mention %q, got:\n%s", want, joinedErrs)
+		}
+	}
+
+	// Submit must refuse the invalid draft.
+	client.ActingAs(&player1).
+		PostJSON(submitPath, map[string]any{"orders": badOrders}).
+		AssertStatus(422)
+
+	// 2. Establish species contact between SP1 and SP2 at Turn 0.
+	if err := db.Table("knowledge_species_contacts").Insert(ctx, db.Values{
+		"game_id":    game.ID,
+		"species_id": sp1.ID,
+		"contact_id": sp2.ID,
+		"turn_no":    0,
+		"seq":        1,
+		"source":     "locations",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Submit a complete Phase 2 order set spanning Pre-Departure, Production (build + diplomacy), and Post-Arrival (scan, send, teach, ally, auto).
+	validOrders := []map[string]any{
+		{
+			"phase":             "pre_departure",
+			"kind":              "ally",
+			"target_species_id": sp2.ID,
+		},
+		{
+			"phase":             "pre_departure",
+			"kind":              "message",
+			"target_species_id": sp2.ID,
+			"message_text":      "Peace and trade from Turn 1.\nLet us share coordinates.",
+		},
+		{
+			"phase":       "pre_departure",
+			"kind":        "name",
+			"x":           home.X,
+			"y":           home.Y,
+			"z":           home.Z,
+			"pn":          unnamedPN,
+			"planet_name": "Outpost One",
+		},
+		{
+			"phase":                "production",
+			"kind":                 "build",
+			"target_type":          "ship",
+			"producing_nampla_idx": 0,
+			"ship_class":           "TR",
+			"tonnage":              1,
+			"ship_name":            "Courier",
+		},
+		{
+			"phase":             "production",
+			"kind":              "neutral",
+			"target_species_id": sp2.ID,
+		},
+		{
+			"phase":     "post_arrival",
+			"kind":      "scan",
+			"ship_name": "Courier",
+		},
+		{
+			"phase":             "post_arrival",
+			"kind":              "send",
+			"target_species_id": sp2.ID,
+			"amount":            50,
+		},
+		{
+			"phase":             "post_arrival",
+			"kind":              "teach",
+			"tech":              "MI",
+			"amount":            5,
+			"target_species_id": sp2.ID,
+		},
+		{
+			"phase":             "post_arrival",
+			"kind":              "ally",
+			"target_species_id": sp2.ID,
+		},
+		{
+			"phase": "post_arrival",
+			"kind":  "auto",
+		},
+	}
+
+	client.ActingAs(&player1).
+		PostJSON(submitPath, map[string]any{"orders": validOrders}).
+		AssertRedirect(ordersPath)
+
+	wbValid, err := actions.LoadOrderWorkbench(ctx, &game, &turn1, &sp1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !wbValid.Validation.Valid {
+		t.Fatalf("expected valid Phase 2 orders to pass validation, got errors: %+v", wbValid.Validation.Errors)
+	}
+	for _, snippet := range []string{
+		"START PRE-DEPARTURE",
+		"Ally SP ",
+		"Send 50 SP ",
+		"Message SP ",
+		"Peace and trade from Turn 1.",
+		"ZZZ",
+		"Name ",
+		"PL Outpost One",
+		"Build TR1 Courier",
+		"Scan TR1 Courier",
+		"Teach MI 5 SP ",
+		"Auto",
+	} {
+		if !strings.Contains(wbValid.PreviewText, snippet) {
+			t.Fatalf("expected preview text to contain %q, got:\n%s", snippet, wbValid.PreviewText)
+		}
+	}
+
+	// Execute Turn 1 through the real engine and verify every Phase 2 order took effect cleanly.
+	if _, err := actions.LockCurrentTurn(ctx, &game, gm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := actions.RunRemainingTurnStages(ctx, &game); err != nil {
+		t.Fatal(err)
+	}
+
+	turn1ReportSP1, err := actions.LoadTurnReport(ctx, &game, &turn1, &sp1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(turn1ReportSP1.EventLog, "!!! Order ignored:") {
+		t.Fatalf("expected all Phase 2 orders to run without ignored-order errors, got log:\n%s", turn1ReportSP1.EventLog)
+	}
+	if !strings.Contains(turn1ReportSP1.EventLog, "Named PL Outpost One") {
+		t.Fatalf("expected Outpost One to be named in SP1 event log, got:\n%s", turn1ReportSP1.EventLog)
+	}
+	if !strings.Contains(turn1ReportSP1.EventLog, "An AUTO order was executed.") {
+		t.Fatalf("expected AUTO order confirmation in SP1 event log, got:\n%s", turn1ReportSP1.EventLog)
+	}
+	if !strings.Contains(turn1ReportSP1.EventLog, "50 economic units were sent") {
+		t.Fatalf("expected Send 50 EUs in SP1 event log, got:\n%s", turn1ReportSP1.EventLog)
+	}
+
+	turn1ReportSP2, err := actions.LoadTurnReport(ctx, &game, &turn1, &sp2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(turn1ReportSP2.EventLog, "Peace and trade from Turn 1.") {
+		t.Fatalf("expected SP2 to receive SP1's diplomatic message, got:\n%s", turn1ReportSP2.EventLog)
+	}
+
+	w1, err := actions.NewWorldStore(game.ID, 1).LoadWorld(ctx, strconv.FormatInt(game.ID, 10))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsp1 := w1.SpeciesByNumber(1)
+	if !wsp1.AutoOrders {
+		t.Fatalf("expected AutoOrders=true on SP1 after Post-Arrival Auto order")
+	}
+
+	// Release Turn 1 -> Turn 2 opens with TR1 Courier and PL Outpost One in SP1's world state.
+	if _, err := actions.ApproveAndReleaseTurn(ctx, &game); err != nil {
+		t.Fatal(err)
+	}
+	turn2, err := actions.FindTurnByNo(ctx, game.ID, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify sequence-sensitive diplomacy (Enemy -> Send fails; Enemy -> Neutral -> Send passes)
+	// plus fleet/cargo/base/telescope round-trip formatting and parser parity.
+	enemySendOrders := []map[string]any{
+		{
+			"phase":             "pre_departure",
+			"kind":              "enemy",
+			"target_species_id": sp2.ID,
+		},
+		{
+			"phase":             "pre_departure",
+			"kind":              "send",
+			"target_species_id": sp2.ID,
+			"amount":            10,
+		},
+		{
+			"phase":     "post_arrival",
+			"kind":      "telescope",
+			"ship_idx":  0,
+			"ship_name": "Courier",
+		},
+	}
+	client.ActingAs(&player1).
+		PostJSON(submitPath, map[string]any{"orders": enemySendOrders}).
+		AssertStatus(422)
+
+	wbT2Bad, err := actions.LoadOrderWorkbench(ctx, &game, &turn2, &sp1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var t2Errs []string
+	for _, e := range wbT2Bad.Validation.Errors {
+		t2Errs = append(t2Errs, e.Message)
+	}
+	joinedT2Errs := strings.Join(t2Errs, "\n")
+	for _, want := range []string{"enemy species", "only starbases can run Telescope"} {
+		if !strings.Contains(joinedT2Errs, want) {
+			t.Fatalf("expected Turn 2 validation errors to mention %q, got:\n%s", want, joinedT2Errs)
+		}
+	}
+
+	// Now save a valid Turn 2 draft covering Transfer, Orbit, Unload, Install, Base, Repair, Deep, Neutral->Send, and Telescope on the new Base.
+	t2ValidOrders := []map[string]any{
+		{
+			"phase":          "pre_departure",
+			"kind":           "transfer",
+			"item":           "CU",
+			"quantity":       0,
+			"src_nampla_idx": 0,
+			"dst_ship_idx":   0,
+		},
+		{
+			"phase":           "pre_departure",
+			"kind":            "orbit",
+			"ship_idx":        0,
+			"dest_nampla_idx": 1,
+		},
+		{
+			"phase":    "pre_departure",
+			"kind":     "unload",
+			"ship_idx": 0,
+		},
+		{
+			"phase":          "pre_departure",
+			"kind":           "install",
+			"dst_nampla_idx": 1,
+			"item":           "IU",
+			"quantity":       0,
+		},
+		{
+			"phase":          "pre_departure",
+			"kind":           "base",
+			"src_nampla_idx": 0,
+			"ship_name":      "Citadel",
+			"quantity":       2,
+		},
+		{
+			"phase":    "pre_departure",
+			"kind":     "deep",
+			"ship_idx": 0,
+		},
+		{
+			"phase":  "pre_departure",
+			"kind":   "repair",
+			"x":      home.X,
+			"y":      home.Y,
+			"z":      home.Z,
+			"amount": 0,
+		},
+		{
+			"phase":             "pre_departure",
+			"kind":              "enemy",
+			"target_species_id": sp2.ID,
+		},
+		{
+			"phase":             "pre_departure",
+			"kind":              "neutral",
+			"target_species_id": sp2.ID,
+		},
+		{
+			"phase":             "pre_departure",
+			"kind":              "send",
+			"target_species_id": sp2.ID,
+			"amount":            10,
+		},
+		{
+			"phase":     "post_arrival",
+			"kind":      "telescope",
+			"ship_name": "Citadel",
+		},
+	}
+
+	client.ActingAs(&player1).
+		PostJSON(submitPath, map[string]any{"orders": t2ValidOrders}).
+		AssertRedirect(ordersPath)
+
+	wbT2Valid, err := actions.LoadOrderWorkbench(ctx, &game, &turn2, &sp1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !wbT2Valid.Validation.Valid {
+		t.Fatalf("expected valid Turn 2 Phase 2 orders, got errors: %+v", wbT2Valid.Validation.Errors)
+	}
+	for _, snippet := range []string{
+		"Transfer 0 CU, PL ",
+		"Orbit TR1 Courier, PL Outpost One",
+		"Unload TR1 Courier",
+		"Install 0 IU, PL Outpost One",
+		"Base 2 PL ",
+		"BA Citadel",
+		"Deep TR1 Courier",
+		"Repair ",
+		"Send 10 SP ",
+		"Telescope BA Citadel",
+	} {
+		if !strings.Contains(wbT2Valid.PreviewText, snippet) {
+			t.Fatalf("expected Turn 2 preview text to contain %q, got:\n%s", snippet, wbT2Valid.PreviewText)
+		}
+	}
+}

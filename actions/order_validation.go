@@ -42,6 +42,51 @@ func ValidateOrderRevision(
 	return result, nil
 }
 
+type sectorPos struct {
+	x int
+	y int
+	z int
+}
+
+type namedPlanetDraft struct {
+	name string
+	x    int
+	y    int
+	z    int
+	pn   int
+}
+
+type createdShipDraft struct {
+	name       string
+	isStarbase bool
+	x          int
+	y          int
+	z          int
+}
+
+type orderValidationState struct {
+	snap                  speciesOrderSnapshot
+	itemByCode            map[string]OrderItemSpec
+	classByCode           map[string]OrderShipClassSpec
+	techVals              map[string]int
+	effectiveRelation     map[int64]string
+	namedPlanets          map[string]namedPlanetDraft
+	createdShips          map[string]createdShipDraft
+	shipProjectedSector   map[int]*sectorPos
+	destroyedShips        map[int]bool
+	telescopedBases       map[string]bool
+	totalSentEUs          int
+	autoSeen              bool
+	shipyardUsed          map[int]int
+	shipyardBuilt         map[int]bool
+	colonySpent           map[int]int
+	colonyPlanetOnlySpend map[int]int
+	colonyTreasuryDraw    map[int]int
+	colonyHasOrders       map[int]bool
+	newShipNames          map[string]bool
+	jumpedShips           map[int]bool
+}
+
 func validateOrderEntriesWithSnapshot(
 	snap speciesOrderSnapshot,
 	entries []OrderEntry,
@@ -94,15 +139,36 @@ func validateOrderEntriesWithSnapshot(
 		"BI": snap.species.Techs.BI,
 	}
 
-	// Track per-colony and per-ship constraints across the revision.
-	shipyardUsed := make(map[int]int)
-	shipyardBuilt := make(map[int]bool)
-	colonySpent := make(map[int]int)
-	colonyPlanetOnlySpend := make(map[int]int)
-	colonyTreasuryDraw := make(map[int]int)
-	colonyHasOrders := make(map[int]bool)
-	newShipNames := make(map[string]bool)
-	jumpedShips := make(map[int]bool)
+	effectiveRelation := make(map[int64]string, len(snap.knownSpecies))
+	for _, sp := range snap.knownSpecies {
+		effectiveRelation[sp.SpeciesID] = sp.Relation
+	}
+	shipProjectedSector := make(map[int]*sectorPos, len(snap.ships))
+	for _, sh := range snap.ships {
+		pos := sectorPos{x: sh.X, y: sh.Y, z: sh.Z}
+		shipProjectedSector[sh.Idx] = &pos
+	}
+
+	st := &orderValidationState{
+		snap:                  snap,
+		itemByCode:            itemByCode,
+		classByCode:           classByCode,
+		techVals:              techVals,
+		effectiveRelation:     effectiveRelation,
+		namedPlanets:          make(map[string]namedPlanetDraft),
+		createdShips:          make(map[string]createdShipDraft),
+		shipProjectedSector:   shipProjectedSector,
+		destroyedShips:        make(map[int]bool),
+		telescopedBases:       make(map[string]bool),
+		shipyardUsed:          make(map[int]int),
+		shipyardBuilt:         make(map[int]bool),
+		colonySpent:           make(map[int]int),
+		colonyPlanetOnlySpend: make(map[int]int),
+		colonyTreasuryDraw:    make(map[int]int),
+		colonyHasOrders:       make(map[int]bool),
+		newShipNames:          make(map[string]bool),
+		jumpedShips:           make(map[int]bool),
+	}
 
 	for _, e := range entries {
 		phase := normalizeOrderPhase(e.Phase)
@@ -113,37 +179,36 @@ func validateOrderEntriesWithSnapshot(
 			addErr(e, "phase", fmt.Sprintf("Unknown order phase %q.", e.Phase))
 			continue
 		}
-		if !isVerbAllowedInSection(sec, kind) {
+		if !isVerbAllowedInSection(sec, kind) || (phase == OrderPhasePostArrival && kind == "tech") {
 			addErr(e, "kind", fmt.Sprintf("Order %q is not allowed in the %s phase.", kind, phase))
 			continue
 		}
 
 		switch phase {
-		case OrderPhaseProduction:
-			validateProductionEntry(
-				e, kind, snap, itemByCode, classByCode, techVals,
-				shipyardUsed, shipyardBuilt, colonySpent, colonyPlanetOnlySpend,
-				colonyTreasuryDraw, colonyHasOrders, newShipNames,
-				addErr, addWarn,
-			)
+		case OrderPhasePreDeparture:
+			validateSequencePhaseEntry(st, e, OrderPhasePreDeparture, kind, addErr, addWarn)
 		case OrderPhaseJumps:
-			validateJumpEntry(e, kind, snap, jumpedShips, addErr, addWarn)
+			validateJumpEntry(st, e, kind, addErr, addWarn)
+		case OrderPhaseProduction:
+			validateProductionEntry(st, e, kind, addErr, addWarn)
+		case OrderPhasePostArrival:
+			validateSequencePhaseEntry(st, e, OrderPhasePostArrival, kind, addErr, addWarn)
 		}
 	}
 
 	// Colony spend and treasury budget warnings.
-	totalTreasuryDraw := 0
+	totalTreasuryDraw := st.totalSentEUs
 	for _, col := range snap.colonies {
 		if col.IsMining || col.IsResort {
 			continue
 		}
-		spent := colonySpent[col.Idx]
+		spent := st.colonySpent[col.Idx]
 		if col.MaxSpend != nil && spent > *col.MaxSpend {
 			addWarn(OrderEntry{Phase: OrderPhaseProduction, Kind: "production"}, "budget",
 				fmt.Sprintf("PL %s estimated spend (%d) exceeds its turn spending cap (%d).", col.Name, spent, *col.MaxSpend))
 		}
-		totalTreasuryDraw += colonyTreasuryDraw[col.Idx]
-		if col.AvailableToSpend > 0 && !colonyHasOrders[col.Idx] && len(entries) > 0 {
+		totalTreasuryDraw += st.colonyTreasuryDraw[col.Idx]
+		if col.AvailableToSpend > 0 && !st.colonyHasOrders[col.Idx] && len(entries) > 0 {
 			addWarn(OrderEntry{Phase: OrderPhaseProduction, Kind: "production"}, "budget",
 				fmt.Sprintf("PL %s has %d available production with no production orders (will bank as EUs).", col.Name, col.AvailableToSpend))
 		}
@@ -161,7 +226,7 @@ func validateOrderEntriesWithSnapshot(
 				sh.StatusCode == enginemodel.JumpedInCombat || sh.StatusCode == enginemodel.ForcedJump {
 				continue
 			}
-			if !jumpedShips[sh.Idx] {
+			if !st.jumpedShips[sh.Idx] {
 				unorderedFTL++
 			}
 		}
@@ -180,31 +245,59 @@ func validateOrderEntriesWithSnapshot(
 	return res
 }
 
-func validateProductionEntry(
+func validateDiplomacyDeclaration(
+	st *orderValidationState,
 	e OrderEntry,
 	kind string,
-	snap speciesOrderSnapshot,
-	itemByCode map[string]OrderItemSpec,
-	classByCode map[string]OrderShipClassSpec,
-	techVals map[string]int,
-	shipyardUsed map[int]int,
-	shipyardBuilt map[int]bool,
-	colonySpent map[int]int,
-	colonyPlanetOnlySpend map[int]int,
-	colonyTreasuryDraw map[int]int,
-	colonyHasOrders map[int]bool,
-	newShipNames map[string]bool,
+	addErr func(OrderEntry, string, string),
+) {
+	switch kind {
+	case "ally":
+		if e.TargetSpeciesID == nil {
+			addErr(e, "target_species_id", "Ally requires selecting a met species.")
+			return
+		}
+		if _, ok := st.snap.knownByID[*e.TargetSpeciesID]; !ok {
+			addErr(e, "target_species_id", "You can only declare a met species as an ally.")
+			return
+		}
+		st.effectiveRelation[*e.TargetSpeciesID] = "ally"
+	case "enemy", "neutral":
+		if e.TargetSpeciesID == nil {
+			for id := range st.effectiveRelation {
+				st.effectiveRelation[id] = kind
+			}
+			return
+		}
+		if _, ok := st.snap.knownByID[*e.TargetSpeciesID]; !ok {
+			addErr(e, "target_species_id", fmt.Sprintf("Selected species has not been met for %s.", kind))
+			return
+		}
+		st.effectiveRelation[*e.TargetSpeciesID] = kind
+	}
+}
+
+func validateProductionEntry(
+	st *orderValidationState,
+	e OrderEntry,
+	kind string,
 	addErr func(OrderEntry, string, string),
 	addWarn func(OrderEntry, string, string),
 ) {
+	snap := st.snap
+	itemByCode := st.itemByCode
+	classByCode := st.classByCode
+	techVals := st.techVals
+	shipyardUsed := st.shipyardUsed
+	shipyardBuilt := st.shipyardBuilt
+	colonySpent := st.colonySpent
+	colonyPlanetOnlySpend := st.colonyPlanetOnlySpend
+	colonyTreasuryDraw := st.colonyTreasuryDraw
+	colonyHasOrders := st.colonyHasOrders
+	newShipNames := st.newShipNames
+
 	if kind == "ally" || kind == "enemy" || kind == "neutral" {
-		if kind == "ally" {
-			if e.TargetSpeciesID == nil {
-				addErr(e, "target_species_id", "Ally requires selecting a met species.")
-			} else if _, ok := snap.knownByID[*e.TargetSpeciesID]; !ok {
-				addErr(e, "target_species_id", "You can only declare a met species as an ally.")
-			}
-		}
+		validateDiplomacyDeclaration(st, e, kind, addErr)
 		return
 	}
 
@@ -305,6 +398,13 @@ func validateProductionEntry(
 				addErr(e, "ship_name", fmt.Sprintf("Duplicate new ship name %q in this revision.", shipName))
 			} else {
 				newShipNames[upper] = true
+				st.createdShips[upper] = createdShipDraft{
+					name:       shipName,
+					isStarbase: clsSpec.IsStarbase,
+					x:          col.X,
+					y:          col.Y,
+					z:          col.Z,
+				}
 			}
 		}
 
@@ -575,7 +675,7 @@ func validateProductionEntry(
 		targetSp, met := snap.knownByID[*e.TargetSpeciesID]
 		if !met {
 			addErr(e, "target_species_id", "Target species has not been met.")
-		} else if targetSp.Relation == "enemy" {
+		} else if st.effectiveRelation[*e.TargetSpeciesID] == "enemy" {
 			addErr(e, "target_species_id", fmt.Sprintf("Cannot build for enemy species SP %s.", targetSp.Name))
 		}
 		if kind == "ibuild" && isItemTarget(e) {
@@ -595,13 +695,13 @@ func validateProductionEntry(
 }
 
 func validateJumpEntry(
+	st *orderValidationState,
 	e OrderEntry,
 	kind string,
-	snap speciesOrderSnapshot,
-	jumpedShips map[int]bool,
 	addErr func(OrderEntry, string, string),
 	addWarn func(OrderEntry, string, string),
 ) {
+	snap := st.snap
 	if kind == "visited" {
 		if e.X == nil || e.Y == nil || e.Z == nil || *e.X < 0 || *e.Y < 0 || *e.Z < 0 {
 			addErr(e, "x", "Visited requires non-negative (X, Y, Z) sector coordinates.")
@@ -618,6 +718,9 @@ func validateJumpEntry(
 		addErr(e, "ship_idx", "Selected ship does not exist.")
 		return
 	}
+	if st.destroyedShips[sh.Idx] {
+		addWarn(e, "ship_idx", fmt.Sprintf("%s was ordered destroyed earlier in this turn.", sh.ShipRef))
+	}
 	if sh.StatusCode == enginemodel.UnderConstruction {
 		addErr(e, "ship_idx", fmt.Sprintf("%s is still under construction and cannot move.", sh.ShipRef))
 		return
@@ -626,11 +729,11 @@ func validateJumpEntry(
 		addErr(e, "ship_idx", fmt.Sprintf("%s cannot jump this turn due to its status.", sh.ShipRef))
 		return
 	}
-	if jumpedShips[sh.Idx] {
+	if st.jumpedShips[sh.Idx] {
 		addErr(e, "ship_idx", fmt.Sprintf("%s already has a movement order in the Jumps phase.", sh.ShipRef))
 		return
 	}
-	jumpedShips[sh.Idx] = true
+	st.jumpedShips[sh.Idx] = true
 
 	resolveDest := func() (x, y, z int, ok bool) {
 		if e.DestNamplaIdx != nil {
@@ -666,6 +769,7 @@ func validateJumpEntry(
 		if !ok {
 			return
 		}
+		st.shipProjectedSector[sh.Idx] = &sectorPos{x: dx, y: dy, z: dz}
 		if dx == sh.X && dy == sh.Y && dz == sh.Z {
 			addWarn(e, "dest_x", fmt.Sprintf("%s is already in sector (%d, %d, %d).", sh.ShipRef, dx, dy, dz))
 			return
@@ -676,9 +780,11 @@ func validateJumpEntry(
 		}
 
 	case "pjump":
-		if _, _, _, ok := resolveDest(); !ok {
+		dx, dy, dz, ok := resolveDest()
+		if !ok {
 			return
 		}
+		st.shipProjectedSector[sh.Idx] = &sectorPos{x: dx, y: dy, z: dz}
 		if e.PortalShipIdx == nil && strings.TrimSpace(derefString(e.PortalShipName)) == "" {
 			addErr(e, "portal_ship_idx", "Select a jump-portal starbase.")
 			return
@@ -708,14 +814,653 @@ func validateJumpEntry(
 			addErr(e, "dest_x", fmt.Sprintf("%s is already at (%d, %d, %d).", sh.ShipRef, sh.X, sh.Y, sh.Z))
 		} else if dx > 1 || dy > 1 || dz > 1 {
 			addErr(e, "dest_x", "Move can travel at most 1 parsec on each axis from the ship's current sector.")
+		} else {
+			st.shipProjectedSector[sh.Idx] = &sectorPos{x: *e.DestX, y: *e.DestY, z: *e.DestZ}
 		}
 
 	case "wormhole":
 		if e.DestNamplaIdx != nil {
-			if _, found := snap.colonyByIdx[*e.DestNamplaIdx]; !found {
+			if col, found := snap.colonyByIdx[*e.DestNamplaIdx]; !found {
 				addErr(e, "dest_nampla_idx", "Selected arrival colony does not exist.")
+			} else {
+				st.shipProjectedSector[sh.Idx] = &sectorPos{x: col.X, y: col.Y, z: col.Z}
+			}
+		} else {
+			st.shipProjectedSector[sh.Idx] = nil
+		}
+	}
+}
+
+type resolvedShip struct {
+	existing   *OrderShipContext
+	created    *createdShipDraft
+	label      string
+	isStarbase bool
+	sector     *sectorPos
+	key        string
+}
+
+type resolvedColony struct {
+	existing *OrderColonyContext
+	named    *namedPlanetDraft
+	name     string
+	sector   sectorPos
+	key      string
+}
+
+type resolvedTransferPoint struct {
+	isShip bool
+	ship   *resolvedShip
+	colony *resolvedColony
+	label  string
+	sector *sectorPos
+	key    string
+}
+
+func (st *orderValidationState) resolveShipForPhase(phase string, idx *int, name *string) (*resolvedShip, bool) {
+	if idx != nil {
+		sh, ok := st.snap.shipByIdx[*idx]
+		if !ok {
+			return nil, false
+		}
+		var sec *sectorPos
+		if phase == OrderPhasePostArrival {
+			sec = st.shipProjectedSector[sh.Idx]
+		} else {
+			pos := sectorPos{x: sh.X, y: sh.Y, z: sh.Z}
+			sec = &pos
+		}
+		return &resolvedShip{
+			existing:   &sh,
+			label:      sh.ShipRef,
+			isStarbase: sh.IsStarbase,
+			sector:     sec,
+			key:        fmt.Sprintf("ship:%d", sh.Idx),
+		}, true
+	}
+	trimmed := strings.TrimSpace(derefString(name))
+	if trimmed == "" {
+		return nil, false
+	}
+	upper := strings.ToUpper(trimmed)
+	if created, ok := st.createdShips[upper]; ok {
+		pos := sectorPos{x: created.x, y: created.y, z: created.z}
+		return &resolvedShip{
+			created:    &created,
+			label:      created.name,
+			isStarbase: created.isStarbase,
+			sector:     &pos,
+			key:        "newship:" + upper,
+		}, true
+	}
+	if sh, ok := st.snap.shipByName[upper]; ok {
+		var sec *sectorPos
+		if phase == OrderPhasePostArrival {
+			sec = st.shipProjectedSector[sh.Idx]
+		} else {
+			pos := sectorPos{x: sh.X, y: sh.Y, z: sh.Z}
+			sec = &pos
+		}
+		return &resolvedShip{
+			existing:   &sh,
+			label:      sh.ShipRef,
+			isStarbase: sh.IsStarbase,
+			sector:     sec,
+			key:        fmt.Sprintf("ship:%d", sh.Idx),
+		}, true
+	}
+	return nil, false
+}
+
+func (st *orderValidationState) resolveColony(idx *int, name *string) (*resolvedColony, bool) {
+	if idx != nil {
+		col, ok := st.snap.colonyByIdx[*idx]
+		if !ok {
+			return nil, false
+		}
+		return &resolvedColony{
+			existing: &col,
+			name:     col.Name,
+			sector:   sectorPos{x: col.X, y: col.Y, z: col.Z},
+			key:      fmt.Sprintf("col:%d", col.Idx),
+		}, true
+	}
+	trimmed := strings.TrimSpace(derefString(name))
+	if trimmed == "" {
+		return nil, false
+	}
+	upper := strings.ToUpper(trimmed)
+	if named, ok := st.namedPlanets[upper]; ok {
+		return &resolvedColony{
+			named:  &named,
+			name:   named.name,
+			sector: sectorPos{x: named.x, y: named.y, z: named.z},
+			key:    "named:" + upper,
+		}, true
+	}
+	for _, col := range st.snap.colonies {
+		if strings.EqualFold(col.Name, trimmed) {
+			c := col
+			return &resolvedColony{
+				existing: &c,
+				name:     c.Name,
+				sector:   sectorPos{x: c.X, y: c.Y, z: c.Z},
+				key:      fmt.Sprintf("col:%d", c.Idx),
+			}, true
+		}
+	}
+	return nil, false
+}
+
+func (st *orderValidationState) resolveTransferPoint(
+	phase string,
+	shipIdx *int, shipName *string,
+	namplaIdx *int, namplaName *string,
+) (*resolvedTransferPoint, bool) {
+	if shipIdx != nil || strings.TrimSpace(derefString(shipName)) != "" {
+		sh, ok := st.resolveShipForPhase(phase, shipIdx, shipName)
+		if !ok {
+			return nil, false
+		}
+		return &resolvedTransferPoint{
+			isShip: true,
+			ship:   sh,
+			label:  sh.label,
+			sector: sh.sector,
+			key:    sh.key,
+		}, true
+	}
+	if namplaIdx != nil || strings.TrimSpace(derefString(namplaName)) != "" {
+		col, ok := st.resolveColony(namplaIdx, namplaName)
+		if !ok {
+			return nil, false
+		}
+		pos := col.sector
+		return &resolvedTransferPoint{
+			isShip: false,
+			colony: col,
+			label:  "PL " + col.name,
+			sector: &pos,
+			key:    col.key,
+		}, true
+	}
+	return nil, false
+}
+
+func validateShipReadyForOrder(
+	st *orderValidationState,
+	e OrderEntry,
+	field string,
+	sh *resolvedShip,
+	addErr func(OrderEntry, string, string),
+	addWarn func(OrderEntry, string, string),
+) bool {
+	if sh.existing == nil {
+		return true
+	}
+	if st.destroyedShips[sh.existing.Idx] {
+		addWarn(e, field, fmt.Sprintf("%s was ordered destroyed earlier in this turn.", sh.label))
+	}
+	if sh.existing.StatusCode == enginemodel.UnderConstruction {
+		addErr(e, field, fmt.Sprintf("%s is still under construction.", sh.label))
+		return false
+	}
+	if sh.existing.StatusCode == enginemodel.JumpedInCombat || sh.existing.StatusCode == enginemodel.ForcedJump {
+		addErr(e, field, fmt.Sprintf("%s jumped during combat and is still in transit.", sh.label))
+		return false
+	}
+	return true
+}
+
+func validateSequencePhaseEntry(
+	st *orderValidationState,
+	e OrderEntry,
+	phase string,
+	kind string,
+	addErr func(OrderEntry, string, string),
+	addWarn func(OrderEntry, string, string),
+) {
+	snap := st.snap
+
+	switch kind {
+	case "ally", "enemy", "neutral":
+		validateDiplomacyDeclaration(st, e, kind, addErr)
+
+	case "send":
+		if e.TargetSpeciesID == nil {
+			addErr(e, "target_species_id", "Select a met species to send EUs to.")
+			return
+		}
+		targetSp, met := snap.knownByID[*e.TargetSpeciesID]
+		if !met {
+			addErr(e, "target_species_id", "You can only send EUs to a species you have met.")
+			return
+		}
+		if st.effectiveRelation[*e.TargetSpeciesID] == "enemy" {
+			addErr(e, "target_species_id", fmt.Sprintf("You may not send EUs to enemy species SP %s.", targetSp.Name))
+		}
+		if e.Amount == nil || *e.Amount <= 0 {
+			addErr(e, "amount", "Send amount must be greater than 0 EUs.")
+			return
+		}
+		st.totalSentEUs += *e.Amount
+
+	case "message":
+		if e.TargetSpeciesID == nil {
+			addErr(e, "target_species_id", "Select a met species to send a message to.")
+		} else if _, met := snap.knownByID[*e.TargetSpeciesID]; !met {
+			addErr(e, "target_species_id", "You can only message a species you have met.")
+		}
+		if msg := validateMessageText(derefString(e.MessageText)); msg != "" {
+			addErr(e, "message_text", msg)
+		}
+
+	case "deep":
+		sh, ok := st.resolveShipForPhase(phase, e.ShipIdx, e.ShipName)
+		if !ok {
+			addErr(e, "ship_idx", "Select a ship.")
+			return
+		}
+		if sh.isStarbase {
+			addErr(e, "ship_idx", "Deep space orders cannot be given to a starbase.")
+			return
+		}
+		validateShipReadyForOrder(st, e, "ship_idx", sh, addErr, addWarn)
+
+	case "destroy":
+		sh, ok := st.resolveShipForPhase(phase, e.ShipIdx, e.ShipName)
+		if !ok {
+			addErr(e, "ship_idx", "Select a ship or starbase to destroy.")
+			return
+		}
+		if sh.existing != nil {
+			if st.destroyedShips[sh.existing.Idx] {
+				addWarn(e, "ship_idx", fmt.Sprintf("%s is already scheduled for destruction.", sh.label))
+			}
+			st.destroyedShips[sh.existing.Idx] = true
+		}
+
+	case "scan":
+		sh, ok := st.resolveShipForPhase(phase, e.ShipIdx, e.ShipName)
+		if !ok {
+			addErr(e, "ship_idx", "Select a ship to scan with.")
+			return
+		}
+		validateShipReadyForOrder(st, e, "ship_idx", sh, addErr, addWarn)
+
+	case "unload":
+		sh, ok := st.resolveShipForPhase(phase, e.ShipIdx, e.ShipName)
+		if !ok {
+			addErr(e, "ship_idx", "Select a ship to unload.")
+			return
+		}
+		if !validateShipReadyForOrder(st, e, "ship_idx", sh, addErr, addWarn) {
+			return
+		}
+		if sh.existing != nil {
+			hasCargo := sh.existing.Items["CU"] > 0 || sh.existing.Items["IU"] > 0 || sh.existing.Items["AU"] > 0
+			if !hasCargo {
+				addWarn(e, "ship_idx", fmt.Sprintf("%s carries no CU, IU, or AU at start of turn.", sh.label))
 			}
 		}
+
+	case "orbit", "land":
+		sh, ok := st.resolveShipForPhase(phase, e.ShipIdx, e.ShipName)
+		if !ok {
+			addErr(e, "ship_idx", "Select a ship.")
+			return
+		}
+		if kind == "land" && sh.isStarbase {
+			addErr(e, "ship_idx", "A starbase cannot land on a planet.")
+			return
+		}
+		if !validateShipReadyForOrder(st, e, "ship_idx", sh, addErr, addWarn) {
+			return
+		}
+		hasColonyTarget := e.DestNamplaIdx != nil || strings.TrimSpace(derefString(e.DestNamplaName)) != ""
+		if hasColonyTarget {
+			col, found := st.resolveColony(e.DestNamplaIdx, e.DestNamplaName)
+			if !found {
+				addErr(e, "dest_nampla_idx", "Selected target planet does not exist.")
+				return
+			}
+			if sh.sector != nil && (*sh.sector != col.sector) {
+				addErr(e, "dest_nampla_idx", fmt.Sprintf("%s and PL %s are not in the same sector.", sh.label, col.name))
+			}
+			return
+		}
+		if e.DestPN != nil {
+			if *e.DestPN < 1 || *e.DestPN > 9 {
+				addErr(e, "dest_pn", "Planet orbit number must be between 1 and 9.")
+			}
+			return
+		}
+		if sh.existing != nil && sh.existing.StatusCode != enginemodel.InOrbit && sh.existing.StatusCode != enginemodel.OnSurface {
+			addErr(e, "dest_pn", "Specify a planet or orbit number (1–9) for a ship in deep space.")
+		}
+
+	case "repair":
+		hasShip := e.ShipIdx != nil || strings.TrimSpace(derefString(e.ShipName)) != ""
+		hasCoords := e.X != nil && e.Y != nil && e.Z != nil
+		if hasShip {
+			sh, ok := st.resolveShipForPhase(phase, e.ShipIdx, e.ShipName)
+			if !ok {
+				addErr(e, "ship_idx", "Selected ship does not exist.")
+				return
+			}
+			if sh.existing != nil {
+				if st.destroyedShips[sh.existing.Idx] {
+					addWarn(e, "ship_idx", fmt.Sprintf("%s was ordered destroyed earlier in this turn.", sh.label))
+				}
+				if sh.existing.StatusCode == enginemodel.UnderConstruction {
+					addErr(e, "ship_idx", fmt.Sprintf("%s is still under construction and cannot be repaired.", sh.label))
+					return
+				}
+				if sh.existing.Age < 1 {
+					addWarn(e, "ship_idx", fmt.Sprintf("%s is at age 0 and does not need repair.", sh.label))
+				}
+				if sh.existing.Items["DR"] <= 0 {
+					addWarn(e, "ship_idx", fmt.Sprintf("%s carries no DRs at start of turn.", sh.label))
+				}
+			}
+			if e.Amount != nil && *e.Amount < 0 {
+				addErr(e, "amount", "DR count must be 0 (all carried) or positive.")
+			}
+			return
+		}
+		if hasCoords {
+			if *e.X < 0 || *e.Y < 0 || *e.Z < 0 {
+				addErr(e, "x", "Repair sector coordinates must be non-negative.")
+			}
+			if e.Amount != nil && (*e.Amount < 0 || *e.Amount > 99) {
+				addErr(e, "amount", "Target repair age must be between 0 and 99.")
+			}
+			return
+		}
+		addErr(e, "ship_idx", "Select a ship or specify sector coordinates (X, Y, Z) to repair.")
+
+	case "base":
+		src, ok := st.resolveTransferPoint(phase, e.SrcShipIdx, e.SrcShipName, e.SrcNamplaIdx, e.SrcNamplaName)
+		if !ok {
+			addErr(e, "src_ship_idx", "Select a source ship or colony holding starbase units (SU).")
+			return
+		}
+		if src.isShip && !validateShipReadyForOrder(st, e, "src_ship_idx", src.ship, addErr, addWarn) {
+			return
+		}
+		if e.Quantity != nil && *e.Quantity < 0 {
+			addErr(e, "quantity", "Starbase unit count must be 0 (all available) or positive.")
+		}
+		maxTonnage := snap.species.Techs.MA / 2
+		haveSU := 0
+		if src.isShip && src.ship.existing != nil {
+			haveSU = src.ship.existing.Items["SU"]
+		} else if !src.isShip && src.colony.existing != nil {
+			haveSU = src.colony.existing.Items["SU"]
+		}
+		if haveSU == 0 {
+			addWarn(e, "quantity", fmt.Sprintf("%s holds no SUs at start of turn.", src.label))
+		} else if e.Quantity != nil && *e.Quantity > haveSU {
+			addWarn(e, "quantity", fmt.Sprintf("Requested %d SU exceeds %s starting inventory (%d).", *e.Quantity, src.label, haveSU))
+		}
+
+		if e.TargetShipIdx != nil {
+			baseShip, exists := snap.shipByIdx[*e.TargetShipIdx]
+			if !exists || !baseShip.IsStarbase {
+				addErr(e, "target_ship_idx", "Target must be an existing starbase.")
+				return
+			}
+			if src.sector != nil && (baseShip.X != src.sector.x || baseShip.Y != src.sector.y || baseShip.Z != src.sector.z) {
+				addErr(e, "target_ship_idx", fmt.Sprintf("%s is not in %s's sector.", baseShip.ShipRef, src.label))
+			}
+			if e.Quantity != nil && *e.Quantity > 0 && baseShip.Tonnage+*e.Quantity > maxTonnage {
+				addErr(e, "quantity", fmt.Sprintf("Enlarging %s by %d SU exceeds your MA/2 tonnage limit (%d).", baseShip.ShipRef, *e.Quantity, maxTonnage))
+			}
+			return
+		}
+
+		baseName := strings.TrimSpace(derefString(e.ShipName))
+		if msg := validateOrderShipName(baseName); msg != "" {
+			addErr(e, "ship_name", msg)
+			return
+		}
+		upper := strings.ToUpper(baseName)
+		if existing, exists := snap.shipByName[upper]; exists {
+			if !existing.IsStarbase {
+				addErr(e, "ship_name", fmt.Sprintf("Ship name %q is already used by a non-starbase ship.", baseName))
+				return
+			}
+			if src.sector != nil && (existing.X != src.sector.x || existing.Y != src.sector.y || existing.Z != src.sector.z) {
+				addErr(e, "ship_name", fmt.Sprintf("%s is not in %s's sector.", existing.ShipRef, src.label))
+			}
+			if e.Quantity != nil && *e.Quantity > 0 && existing.Tonnage+*e.Quantity > maxTonnage {
+				addErr(e, "quantity", fmt.Sprintf("Enlarging %s by %d SU exceeds your MA/2 tonnage limit (%d).", existing.ShipRef, *e.Quantity, maxTonnage))
+			}
+			return
+		}
+		if e.Quantity != nil && *e.Quantity > maxTonnage {
+			addErr(e, "quantity", fmt.Sprintf("Starbase tonnage %d exceeds your MA/2 limit (%d).", *e.Quantity, maxTonnage))
+		}
+		if src.sector != nil {
+			st.createdShips[upper] = createdShipDraft{
+				name:       baseName,
+				isStarbase: true,
+				x:          src.sector.x,
+				y:          src.sector.y,
+				z:          src.sector.z,
+			}
+		}
+
+	case "transfer":
+		code := strings.ToUpper(strings.TrimSpace(derefString(e.Item)))
+		if _, ok := st.itemByCode[code]; !ok {
+			addErr(e, "item", fmt.Sprintf("Select a valid item to transfer (%q is unknown).", code))
+			return
+		}
+		if e.Quantity == nil || *e.Quantity < 0 {
+			addErr(e, "quantity", "Transfer quantity must be 0 (all available) or positive.")
+		}
+		src, srcOK := st.resolveTransferPoint(phase, e.SrcShipIdx, e.SrcShipName, e.SrcNamplaIdx, e.SrcNamplaName)
+		if !srcOK {
+			addErr(e, "src_ship_idx", "Select a valid transfer source (ship or colony).")
+			return
+		}
+		dst, dstOK := st.resolveTransferPoint(phase, e.DstShipIdx, e.DstShipName, e.DstNamplaIdx, e.DstNamplaName)
+		if !dstOK {
+			addErr(e, "dst_ship_idx", "Select a valid transfer destination (ship or colony).")
+			return
+		}
+		if src.isShip && !validateShipReadyForOrder(st, e, "src_ship_idx", src.ship, addErr, addWarn) {
+			return
+		}
+		if dst.isShip && !validateShipReadyForOrder(st, e, "dst_ship_idx", dst.ship, addErr, addWarn) {
+			return
+		}
+		if src.key == dst.key {
+			addErr(e, "dst_ship_idx", "Transfer source and destination cannot be the same.")
+			return
+		}
+		if src.sector != nil && dst.sector != nil && (*src.sector != *dst.sector) {
+			addErr(e, "dst_ship_idx", fmt.Sprintf("%s and %s are not in the same sector.", src.label, dst.label))
+		}
+		if src.isShip && src.ship.existing != nil {
+			have := src.ship.existing.Items[code]
+			if have == 0 {
+				addWarn(e, "quantity", fmt.Sprintf("%s holds no %s at start of turn.", src.label, code))
+			} else if e.Quantity != nil && *e.Quantity > have {
+				addWarn(e, "quantity", fmt.Sprintf("Transferring %d %s exceeds %s starting inventory (%d).", *e.Quantity, code, src.label, have))
+			}
+		} else if !src.isShip && src.colony.existing != nil {
+			have := src.colony.existing.Items[code]
+			if have == 0 {
+				addWarn(e, "quantity", fmt.Sprintf("%s holds no %s at start of turn.", src.label, code))
+			} else if e.Quantity != nil && *e.Quantity > have {
+				addWarn(e, "quantity", fmt.Sprintf("Transferring %d %s exceeds %s starting inventory (%d).", *e.Quantity, code, src.label, have))
+			}
+		}
+
+	case "install":
+		col, ok := st.resolveColony(e.DstNamplaIdx, e.DstNamplaName)
+		if !ok {
+			addErr(e, "dst_nampla_idx", "Select a planet to install units on.")
+			return
+		}
+		if col.existing != nil && col.existing.IsHomeworld && snap.species.HPOriginalBase <= col.existing.MIBase+col.existing.MABase {
+			addErr(e, "dst_nampla_idx", "Installation is not allowed on a healthy homeworld.")
+		}
+		if e.Item != nil && strings.TrimSpace(*e.Item) != "" {
+			code := strings.ToUpper(strings.TrimSpace(*e.Item))
+			if code != "IU" && code != "AU" {
+				addErr(e, "item", "Install only accepts IU or AU (or leave blank to install all).")
+			}
+			if e.Quantity != nil && *e.Quantity < 0 {
+				addErr(e, "quantity", "Install quantity must be 0 (all) or positive.")
+			}
+		}
+
+	case "disband":
+		col, ok := st.resolveColony(e.NamplaIdx, e.NamplaName)
+		if !ok {
+			addErr(e, "nampla_idx", "Select a colony to disband.")
+			return
+		}
+		if col.existing != nil {
+			if col.existing.IsHomeworld {
+				addErr(e, "nampla_idx", "You cannot disband your homeworld.")
+			}
+			if col.existing.IsBesieged {
+				addErr(e, "nampla_idx", "You cannot disband a colony that is under siege.")
+			}
+		}
+
+	case "name":
+		if e.X == nil || e.Y == nil || e.Z == nil || *e.X < 0 || *e.Y < 0 || *e.Z < 0 {
+			addErr(e, "x", "Name requires non-negative (X, Y, Z) sector coordinates.")
+			return
+		}
+		if e.PN == nil || *e.PN < 1 || *e.PN > 9 {
+			addErr(e, "pn", "Planet orbit number must be between 1 and 9.")
+			return
+		}
+		pName := strings.TrimSpace(derefString(e.PlanetName))
+		if msg := validateOrderPlanetName(pName); msg != "" {
+			addErr(e, "planet_name", msg)
+			return
+		}
+		upper := strings.ToUpper(pName)
+		for _, col := range snap.colonies {
+			if col.X == *e.X && col.Y == *e.Y && col.Z == *e.Z && col.PN == *e.PN {
+				addErr(e, "pn", fmt.Sprintf("Planet #%d at (%d, %d, %d) is already named PL %s.", *e.PN, *e.X, *e.Y, *e.Z, col.Name))
+				return
+			}
+			if strings.EqualFold(col.Name, pName) {
+				addErr(e, "planet_name", fmt.Sprintf("Planet name %q is already in use.", pName))
+				return
+			}
+		}
+		for _, draft := range st.namedPlanets {
+			if draft.x == *e.X && draft.y == *e.Y && draft.z == *e.Z && draft.pn == *e.PN {
+				addErr(e, "pn", fmt.Sprintf("Planet #%d at (%d, %d, %d) is already named PL %s earlier in this turn.", *e.PN, *e.X, *e.Y, *e.Z, draft.name))
+				return
+			}
+		}
+		if _, dup := st.namedPlanets[upper]; dup {
+			addErr(e, "planet_name", fmt.Sprintf("Duplicate planet name %q in this revision.", pName))
+			return
+		}
+		st.namedPlanets[upper] = namedPlanetDraft{
+			name: pName,
+			x:    *e.X,
+			y:    *e.Y,
+			z:    *e.Z,
+			pn:   *e.PN,
+		}
+
+	case "telescope":
+		sh, ok := st.resolveShipForPhase(phase, e.ShipIdx, e.ShipName)
+		if !ok {
+			addErr(e, "ship_idx", "Select a starbase to operate its gravitic telescope.")
+			return
+		}
+		if !sh.isStarbase {
+			addErr(e, "ship_idx", fmt.Sprintf("%s is not a starbase; only starbases can run Telescope.", sh.label))
+			return
+		}
+		if st.telescopedBases[sh.key] {
+			addErr(e, "ship_idx", fmt.Sprintf("%s can only execute one Telescope order per turn.", sh.label))
+			return
+		}
+		st.telescopedBases[sh.key] = true
+		if sh.existing != nil {
+			if st.destroyedShips[sh.existing.Idx] {
+				addWarn(e, "ship_idx", fmt.Sprintf("%s was ordered destroyed earlier in this turn.", sh.label))
+			}
+			if sh.existing.Items["GT"] < 2 {
+				addWarn(e, "ship_idx", fmt.Sprintf("%s carries %d GT at start of turn (at least 2 GT needed for 1 parsec range).", sh.label, sh.existing.Items["GT"]))
+			}
+		}
+		if snap.species.Techs.GV < 10 {
+			addWarn(e, "ship_idx", fmt.Sprintf("Gravitic telescope max range is GV/10 (you have GV %d).", snap.species.Techs.GV))
+		}
+
+	case "terraform":
+		col, ok := st.resolveColony(e.NamplaIdx, e.NamplaName)
+		if !ok {
+			addErr(e, "nampla_idx", "Select a colony to terraform.")
+			return
+		}
+		if col.existing != nil {
+			if col.existing.IsHomeworld {
+				addErr(e, "nampla_idx", "You may not terraform your homeworld.")
+				return
+			}
+			if col.existing.Items["TP"] < 3 {
+				addWarn(e, "nampla_idx", fmt.Sprintf("PL %s holds %d TP at start of turn (at least 3 TPs required to terraform).", col.name, col.existing.Items["TP"]))
+			}
+		}
+		if e.Amount != nil {
+			if *e.Amount < 0 {
+				addErr(e, "amount", "Terraforming plant count must be 0 (all needed) or at least 3.")
+			} else if *e.Amount > 0 && *e.Amount < 3 {
+				addErr(e, "amount", "At least 3 terraforming plants (TP) are needed to terraform.")
+			}
+		}
+
+	case "teach":
+		if e.TargetSpeciesID == nil {
+			addErr(e, "target_species_id", "Select a met species to teach.")
+			return
+		}
+		targetSp, met := snap.knownByID[*e.TargetSpeciesID]
+		if !met {
+			addErr(e, "target_species_id", "You can only teach a species you have met.")
+			return
+		}
+		if st.effectiveRelation[*e.TargetSpeciesID] == "enemy" {
+			addErr(e, "target_species_id", fmt.Sprintf("You cannot teach enemy species SP %s.", targetSp.Name))
+		}
+		tech := strings.ToUpper(strings.TrimSpace(derefString(e.Tech)))
+		ownLevel, valid := st.techVals[tech]
+		if !valid {
+			addErr(e, "tech", "Select a valid technology (MI, MA, ML, GV, LS, or BI).")
+			return
+		}
+		if ownLevel <= 0 {
+			addErr(e, "tech", fmt.Sprintf("You cannot teach %s while your tech level is 0.", tech))
+		}
+		if e.Amount != nil {
+			if *e.Amount < 1 {
+				addErr(e, "amount", "Teach cap level must be at least 1 (or leave blank for your full level).")
+			} else if ownLevel > 0 && *e.Amount > ownLevel {
+				addWarn(e, "amount", fmt.Sprintf("Requested level %d exceeds your %s %d (engine will cap at %d).", *e.Amount, tech, ownLevel, ownLevel))
+			}
+		}
+
+	case "auto":
+		if st.autoSeen {
+			addWarn(e, "kind", "Duplicate Auto order in Post-Arrival.")
+		}
+		st.autoSeen = true
 	}
 }
 
@@ -756,17 +1501,39 @@ func validateFormattedOrdersWithParser(formatted FormattedOrders, addErr func(Or
 }
 
 func validateOrderShipName(name string) string {
+	return validateOrderEntityName(name, "Ship name")
+}
+
+func validateOrderPlanetName(name string) string {
+	return validateOrderEntityName(name, "Planet name")
+}
+
+func validateOrderEntityName(name, label string) string {
 	if name == "" {
-		return "Ship name is required."
+		return label + " is required."
 	}
 	if len(name) > 31 {
-		return "Ship name may not exceed 31 characters."
+		return label + " may not exceed 31 characters."
 	}
 	if unicode.IsDigit(rune(name[0])) {
-		return "Ship name may not start with a digit."
+		return label + " may not start with a digit."
 	}
 	if strings.ContainsAny(name, ",;\t$!\"") {
-		return "Ship name contains invalid characters (, ; tab $ ! \")."
+		return label + " contains invalid characters (, ; tab $ ! \")."
+	}
+	return ""
+}
+
+func validateMessageText(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return "Message text cannot be empty."
+	}
+	normalized := strings.ReplaceAll(text, "\r\n", "\n")
+	for idx, line := range strings.Split(normalized, "\n") {
+		trimmed := strings.TrimLeft(line, " \t,")
+		if len(trimmed) >= 3 && strings.EqualFold(trimmed[:3], "ZZZ") {
+			return fmt.Sprintf("Message line %d starts with ZZZ, which terminates messages in the engine format.", idx+1)
+		}
 	}
 	return ""
 }

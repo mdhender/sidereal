@@ -997,6 +997,9 @@ func (f *orderFormatContext) formatOrder(phase string, ord models.Order, d *revi
 				baseName = sh.Name
 			}
 		}
+		if baseName != "" {
+			f.builtShipRefs[strings.ToUpper(baseName)] = "BA " + baseName
+		}
 		if sb.Quantity != nil {
 			return fmt.Sprintf("Base %d %s, BA %s", *sb.Quantity, src, baseName), nil, nil
 		}

@@ -227,10 +227,19 @@ export function computeWorkbenchBudget(workbench: OrderWorkbenchState, orders: O
     }
 
     const orderedShipIdxs = new Set<number>();
+    let totalSentEUs = 0;
 
     for (const ord of orders) {
         if (ord.phase === 'jumps' && ord.ship_idx !== null && ord.ship_idx !== undefined) {
             orderedShipIdxs.add(ord.ship_idx);
+        }
+        if (
+            (ord.phase === 'pre_departure' || ord.phase === 'post_arrival') &&
+            ord.kind.toLowerCase() === 'send' &&
+            ord.amount &&
+            ord.amount > 0
+        ) {
+            totalSentEUs += ord.amount;
         }
         if (ord.phase !== 'production') {
             continue;
@@ -272,7 +281,7 @@ export function computeWorkbenchBudget(workbench: OrderWorkbenchState, orders: O
         }
     }
 
-    let totalTreasuryDraw = 0;
+    let totalTreasuryDraw = totalSentEUs;
     for (const col of workbench.colonies) {
         const s = byColony[col.idx];
         if (!s) {
@@ -320,7 +329,232 @@ export function formatShipClassCode(shipClass?: string | null, tonnage?: number 
     return code;
 }
 
-export function formatOrderLine(order: OrderEntry, workbench: OrderWorkbenchState): string {
+export type ProjectedSector = {
+    x: number;
+    y: number;
+    z: number;
+    moved: boolean;
+};
+
+export type DraftNamedPlanet = {
+    name: string;
+    x: number;
+    y: number;
+    z: number;
+    pn: number;
+};
+
+export type DraftBuiltShip = {
+    name: string;
+    shipRef: string;
+    isStarbase: boolean;
+    x: number;
+    y: number;
+    z: number;
+    sourcePhase: 'pre_departure' | 'production';
+};
+
+export function findZzzViolationLine(text: string): number | null {
+    const normalized = text.replace(/\r\n/g, '\n');
+    const lines = normalized.split('\n');
+    for (let i = 0; i < lines.length; i++) {
+        const trimmed = lines[i].replace(/^[ \t,]+/, '');
+        if (trimmed.length >= 3 && trimmed.slice(0, 3).toUpperCase() === 'ZZZ') {
+            return i + 1;
+        }
+    }
+    return null;
+}
+
+export function validateEntityName(name: string, label: string): string | null {
+    const trimmed = name.trim();
+    if (!trimmed) {
+        return `${label} is required.`;
+    }
+    if (trimmed.length > 31) {
+        return `${label} may not exceed 31 characters.`;
+    }
+    if (/^[0-9]/.test(trimmed)) {
+        return `${label} may not start with a digit.`;
+    }
+    if (/[,;\t$!"]/.test(trimmed)) {
+        return `${label} contains invalid characters (, ; tab $ ! ").`;
+    }
+    return null;
+}
+
+export function computeProjectedShipSectors(
+    workbench: OrderWorkbenchState,
+    orders: OrderEntry[],
+): Map<number, ProjectedSector | null> {
+    const map = new Map<number, ProjectedSector | null>();
+    for (const sh of workbench.ships) {
+        map.set(sh.idx, { x: sh.x, y: sh.y, z: sh.z, moved: false });
+    }
+    for (const ord of orders) {
+        if (ord.phase !== 'jumps' || ord.ship_idx === null || ord.ship_idx === undefined) {
+            continue;
+        }
+        const kind = ord.kind.toLowerCase();
+        if (kind === 'jump' || kind === 'pjump') {
+            if (ord.dest_nampla_idx !== null && ord.dest_nampla_idx !== undefined) {
+                const col = workbench.colonies.find((c) => c.idx === ord.dest_nampla_idx);
+                if (col) {
+                    map.set(ord.ship_idx, { x: col.x, y: col.y, z: col.z, moved: true });
+                }
+            } else if (
+                ord.dest_x !== null &&
+                ord.dest_x !== undefined &&
+                ord.dest_y !== null &&
+                ord.dest_y !== undefined &&
+                ord.dest_z !== null &&
+                ord.dest_z !== undefined
+            ) {
+                map.set(ord.ship_idx, { x: ord.dest_x, y: ord.dest_y, z: ord.dest_z, moved: true });
+            }
+        } else if (kind === 'move') {
+            if (
+                ord.dest_x !== null &&
+                ord.dest_x !== undefined &&
+                ord.dest_y !== null &&
+                ord.dest_y !== undefined &&
+                ord.dest_z !== null &&
+                ord.dest_z !== undefined
+            ) {
+                map.set(ord.ship_idx, { x: ord.dest_x, y: ord.dest_y, z: ord.dest_z, moved: true });
+            }
+        } else if (kind === 'wormhole') {
+            if (ord.dest_nampla_idx !== null && ord.dest_nampla_idx !== undefined) {
+                const col = workbench.colonies.find((c) => c.idx === ord.dest_nampla_idx);
+                if (col) {
+                    map.set(ord.ship_idx, { x: col.x, y: col.y, z: col.z, moved: true });
+                }
+            } else {
+                map.set(ord.ship_idx, null);
+            }
+        }
+    }
+    return map;
+}
+
+export function collectDraftNamedPlanets(
+    orders: OrderEntry[],
+    upToPhase: 'pre_departure' | 'post_arrival',
+): DraftNamedPlanet[] {
+    const out: DraftNamedPlanet[] = [];
+    const seen = new Set<string>();
+    for (const ord of orders) {
+        if (ord.kind.toLowerCase() !== 'name') {
+            continue;
+        }
+        if (upToPhase === 'pre_departure' && ord.phase !== 'pre_departure') {
+            continue;
+        }
+        if (ord.phase !== 'pre_departure' && ord.phase !== 'post_arrival') {
+            continue;
+        }
+        const name = (ord.planet_name ?? '').trim();
+        if (
+            !name ||
+            ord.x === null ||
+            ord.x === undefined ||
+            ord.y === null ||
+            ord.y === undefined ||
+            ord.z === null ||
+            ord.z === undefined ||
+            !ord.pn
+        ) {
+            continue;
+        }
+        const upper = name.toUpperCase();
+        if (seen.has(upper)) {
+            continue;
+        }
+        seen.add(upper);
+        out.push({ name, x: ord.x, y: ord.y, z: ord.z, pn: ord.pn });
+    }
+    return out;
+}
+
+export function collectDraftBuiltShips(
+    workbench: OrderWorkbenchState,
+    orders: OrderEntry[],
+    upToPhase: 'pre_departure' | 'post_arrival',
+): DraftBuiltShip[] {
+    const out: DraftBuiltShip[] = [];
+    const seen = new Set<string>();
+    for (const ord of orders) {
+        const kind = ord.kind.toLowerCase();
+        if (ord.phase === 'pre_departure' && kind === 'base' && ord.target_ship_idx === null && ord.ship_name) {
+            const name = ord.ship_name.trim();
+            const upper = name.toUpperCase();
+            if (!name || seen.has(upper)) {
+                continue;
+            }
+            let x = 0;
+            let y = 0;
+            let z = 0;
+            if (ord.src_ship_idx !== null && ord.src_ship_idx !== undefined) {
+                const sh = workbench.ships.find((s) => s.idx === ord.src_ship_idx);
+                if (sh) {
+                    ({ x, y, z } = sh);
+                }
+            } else if (ord.src_nampla_idx !== null && ord.src_nampla_idx !== undefined) {
+                const col = workbench.colonies.find((c) => c.idx === ord.src_nampla_idx);
+                if (col) {
+                    ({ x, y, z } = col);
+                }
+            }
+            seen.add(upper);
+            out.push({
+                name,
+                shipRef: `BA ${name}`,
+                isStarbase: true,
+                x,
+                y,
+                z,
+                sourcePhase: 'pre_departure',
+            });
+        }
+        if (
+            upToPhase === 'post_arrival' &&
+            ord.phase === 'production' &&
+            kind === 'build' &&
+            ord.target_type === 'ship' &&
+            ord.ship_name
+        ) {
+            const name = ord.ship_name.trim();
+            const upper = name.toUpperCase();
+            if (!name || seen.has(upper)) {
+                continue;
+            }
+            const colIdx = ord.producing_nampla_idx ?? ord.nampla_idx;
+            const col =
+                colIdx !== null && colIdx !== undefined ? workbench.colonies.find((c) => c.idx === colIdx) : undefined;
+            if (!col) {
+                continue;
+            }
+            const cls = formatShipClassCode(ord.ship_class, ord.tonnage, ord.sub_light);
+            seen.add(upper);
+            out.push({
+                name,
+                shipRef: `${cls} ${name}`.trim(),
+                isStarbase: (ord.ship_class ?? '').toUpperCase() === 'BA',
+                x: col.x,
+                y: col.y,
+                z: col.z,
+                sourcePhase: 'production',
+            });
+        }
+    }
+    return out;
+}
+
+export function formatOrderLine(
+    order: OrderEntry,
+    workbench: OrderWorkbenchState,
+    builtShipRefs?: Map<string, string>,
+): string {
     const colonyName = (idx?: number | null, fallback?: string | null) => {
         if (idx !== null && idx !== undefined) {
             const found = workbench.colonies.find((c) => c.idx === idx);
@@ -337,7 +571,29 @@ export function formatOrderLine(order: OrderEntry, workbench: OrderWorkbenchStat
                 return found.ship_ref;
             }
         }
-        return fallback ?? '?';
+        if (fallback) {
+            const trimmed = fallback.trim();
+            const built = builtShipRefs?.get(trimmed.toUpperCase());
+            if (built) {
+                return built;
+            }
+            return trimmed;
+        }
+        return '?';
+    };
+    const transferPoint = (
+        sIdx?: number | null,
+        sName?: string | null,
+        cIdx?: number | null,
+        cName?: string | null,
+    ) => {
+        if ((sIdx !== null && sIdx !== undefined) || (sName && sName.trim() !== '')) {
+            return shipRef(sIdx, sName);
+        }
+        if ((cIdx !== null && cIdx !== undefined) || (cName && cName.trim() !== '')) {
+            return `PL ${colonyName(cIdx, cName)}`;
+        }
+        return '?';
     };
     const speciesName = (id?: number | null) => {
         if (id !== null && id !== undefined) {
@@ -351,6 +607,9 @@ export function formatOrderLine(order: OrderEntry, workbench: OrderWorkbenchStat
     const destText = (o: OrderEntry) => {
         if (o.dest_nampla_idx !== null && o.dest_nampla_idx !== undefined) {
             return `PL ${colonyName(o.dest_nampla_idx, o.dest_nampla_name)}`;
+        }
+        if (o.dest_nampla_name && o.dest_nampla_name.trim() !== '') {
+            return `PL ${o.dest_nampla_name.trim()}`;
         }
         if (
             o.dest_x !== null &&
@@ -452,6 +711,10 @@ export function formatOrderLine(order: OrderEntry, workbench: OrderWorkbenchStat
             return order.target_species_id ? `Enemy SP ${speciesName(order.target_species_id)}` : 'Enemy 0';
         case 'neutral':
             return order.target_species_id ? `Neutral SP ${speciesName(order.target_species_id)}` : 'Neutral 0';
+        case 'send':
+            return `Send ${order.amount ?? 0} SP ${speciesName(order.target_species_id)}`;
+        case 'message':
+            return `Message SP ${speciesName(order.target_species_id)}`;
         case 'jump':
             return `Jump ${shipRef(order.ship_idx, order.ship_name)}, ${destText(order)}`;
         case 'pjump': {
@@ -477,6 +740,105 @@ export function formatOrderLine(order: OrderEntry, workbench: OrderWorkbenchStat
         }
         case 'visited':
             return `Visited ${order.x ?? 0} ${order.y ?? 0} ${order.z ?? 0}`;
+        case 'land':
+        case 'orbit': {
+            const verb = kind === 'land' ? 'Land' : 'Orbit';
+            const ship = shipRef(order.ship_idx, order.ship_name);
+            if (
+                (order.dest_nampla_idx !== null && order.dest_nampla_idx !== undefined) ||
+                (order.dest_nampla_name && order.dest_nampla_name.trim() !== '')
+            ) {
+                return `${verb} ${ship}, PL ${colonyName(order.dest_nampla_idx, order.dest_nampla_name)}`;
+            }
+            if (order.dest_pn && order.dest_pn > 0) {
+                return `${verb} ${ship}, ${order.dest_pn}`;
+            }
+            return `${verb} ${ship}`;
+        }
+        case 'deep':
+            return `Deep ${shipRef(order.ship_idx, order.ship_name)}`;
+        case 'destroy':
+            return `Destroy ${shipRef(order.ship_idx, order.ship_name)}`;
+        case 'scan':
+            return `Scan ${shipRef(order.ship_idx, order.ship_name)}`;
+        case 'unload':
+            return `Unload ${shipRef(order.ship_idx, order.ship_name)}`;
+        case 'telescope':
+            return `Telescope ${shipRef(order.ship_idx, order.ship_name)}`;
+        case 'repair': {
+            if (
+                (order.ship_idx !== null && order.ship_idx !== undefined) ||
+                (order.ship_name && order.ship_name.trim() !== '')
+            ) {
+                const ship = shipRef(order.ship_idx, order.ship_name);
+                return order.amount !== null && order.amount !== undefined
+                    ? `Repair ${ship}, ${order.amount}`
+                    : `Repair ${ship}`;
+            }
+            const coords = `${order.x ?? 0} ${order.y ?? 0} ${order.z ?? 0}`;
+            return order.amount !== null && order.amount !== undefined
+                ? `Repair ${coords} ${order.amount}`
+                : `Repair ${coords}`;
+        }
+        case 'base': {
+            const src = transferPoint(
+                order.src_ship_idx,
+                order.src_ship_name,
+                order.src_nampla_idx,
+                order.src_nampla_name,
+            );
+            let baseName = (order.ship_name ?? '').trim();
+            if (order.target_ship_idx !== null && order.target_ship_idx !== undefined) {
+                const found = workbench.ships.find((s) => s.idx === order.target_ship_idx);
+                if (found) {
+                    baseName = found.name;
+                }
+            }
+            return order.quantity !== null && order.quantity !== undefined
+                ? `Base ${order.quantity} ${src}, BA ${baseName}`
+                : `Base ${src}, BA ${baseName}`;
+        }
+        case 'transfer': {
+            const src = transferPoint(
+                order.src_ship_idx,
+                order.src_ship_name,
+                order.src_nampla_idx,
+                order.src_nampla_name,
+            );
+            const dst = transferPoint(
+                order.dst_ship_idx,
+                order.dst_ship_name,
+                order.dst_nampla_idx,
+                order.dst_nampla_name,
+            );
+            return `Transfer ${order.quantity ?? 0} ${(order.item ?? '').toUpperCase()}, ${src}, ${dst}`;
+        }
+        case 'install': {
+            const planet = colonyName(order.dst_nampla_idx, order.dst_nampla_name);
+            if (order.item && order.item.trim() !== '') {
+                return `Install ${order.quantity ?? 0} ${order.item.trim().toUpperCase()}, PL ${planet}`;
+            }
+            return `Install PL ${planet}`;
+        }
+        case 'disband':
+            return `Disband PL ${colonyName(order.nampla_idx, order.nampla_name)}`;
+        case 'name':
+            return `Name ${order.x ?? 0} ${order.y ?? 0} ${order.z ?? 0} ${order.pn ?? 1}, PL ${(order.planet_name ?? '').trim()}`;
+        case 'terraform': {
+            const planet = colonyName(order.nampla_idx, order.nampla_name);
+            return order.amount !== null && order.amount !== undefined
+                ? `Terraform ${order.amount}, PL ${planet}`
+                : `Terraform PL ${planet}`;
+        }
+        case 'teach': {
+            const tech = (order.tech ?? '').toUpperCase();
+            const sp = speciesName(order.target_species_id);
+            return order.amount !== null && order.amount !== undefined
+                ? `Teach ${tech} ${order.amount} SP ${sp}`
+                : `Teach ${tech} SP ${sp}`;
+        }
+        case 'auto':
+            return 'Auto';
         default:
             return order.formatted_line || `${order.kind.toUpperCase()}`;
     }
@@ -492,6 +854,7 @@ export function buildCanonicalPreviewText(orders: OrderEntry[], workbench: Order
         { key: 'strikes', section: 'STRIKES', always: false },
     ];
 
+    const builtShipRefs = new Map<string, string>();
     const lines: string[] = [];
     for (const p of phases) {
         const phaseOrders = orders.filter((o) => o.phase === p.key);
@@ -501,7 +864,8 @@ export function buildCanonicalPreviewText(orders: OrderEntry[], workbench: Order
         lines.push(`START ${p.section}`);
         let currentProd = '';
         for (const ord of phaseOrders) {
-            if (p.key === 'production' && ord.kind !== 'production') {
+            const kind = ord.kind.toLowerCase();
+            if (p.key === 'production' && kind !== 'production') {
                 const colIdx = ord.producing_nampla_idx ?? ord.nampla_idx;
                 const col =
                     colIdx !== null && colIdx !== undefined
@@ -512,7 +876,29 @@ export function buildCanonicalPreviewText(orders: OrderEntry[], workbench: Order
                     currentProd = col.name;
                 }
             }
-            lines.push(`    ${formatOrderLine(ord, workbench)}`);
+            if (kind === 'base' && ord.ship_name) {
+                const name = ord.ship_name.trim();
+                if (name) {
+                    builtShipRefs.set(name.toUpperCase(), `BA ${name}`);
+                }
+            }
+            if (kind === 'build' && ord.target_type === 'ship' && ord.ship_name) {
+                const cls = formatShipClassCode(ord.ship_class, ord.tonnage, ord.sub_light);
+                const name = ord.ship_name.trim();
+                if (cls && name) {
+                    builtShipRefs.set(name.toUpperCase(), `${cls} ${name}`);
+                }
+            }
+            lines.push(`    ${formatOrderLine(ord, workbench, builtShipRefs)}`);
+            if (kind === 'message') {
+                const raw = (ord.message_text ?? '').replace(/\r\n/g, '\n').replace(/\n$/, '');
+                if (raw.length > 0) {
+                    for (const msgLine of raw.split('\n')) {
+                        lines.push(msgLine);
+                    }
+                }
+                lines.push('ZZZ');
+            }
         }
         lines.push('END', '');
     }
