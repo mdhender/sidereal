@@ -14,11 +14,11 @@ const (
 	MinSpeciesRadius     = 1
 	DefaultSpeciesRadius = 6
 	MinStars             = 12
-	MaxStars   = 1000
-	MinRadius  = 6
-	MaxRadius  = 50
-	MinDensity = 50
-	MaxDensity = 3200
+	MaxStars             = 1000
+	MinRadius            = 6
+	MaxRadius            = 50
+	MinDensity           = 50
+	MaxDensity           = 3200
 
 	MinTemplatePlanets = 3
 	MaxTemplatePlanets = 9
@@ -44,12 +44,12 @@ const (
 )
 
 var (
-	ErrSeedZero             = errors.New("seed must be non-zero")
+	ErrSeedZero                = errors.New("seed must be non-zero")
 	ErrSpeciesOutOfRange       = errors.New("species capacity must be between 1 and 100")
 	ErrSpeciesRadiusOutOfRange = errors.New("minimum distance between home systems must be between 1 and half the galaxy radius")
 	ErrStarsOutOfRange         = errors.New("star count must be between 12 and 1000")
-	ErrRadiusOutOfRange     = errors.New("galaxy radius must be between 6 and 50")
-	ErrTooCrowded           = errors.New("galaxy is too crowded for the chosen radius and star count")
+	ErrRadiusOutOfRange        = errors.New("galaxy radius must be between 6 and 50")
+	ErrTooCrowded              = errors.New("galaxy is too crowded for the chosen radius and star count")
 	ErrTooSparse               = errors.New("galaxy is too sparse for the chosen radius and star count")
 	ErrTemplatePlanetsRange    = errors.New("template planet count must be between 3 and 9")
 	ErrTemplateMissingHome     = errors.New("home system template has no home planet")
