@@ -1,0 +1,540 @@
+# Far Horizons — Engine Implementation Reference
+
+Authoritative mechanical specification distilled from `manual.md` for engine implementation. All arithmetic truncates (drops fractions) unless explicitly marked **round up**.
+
+---
+
+## 1. Turn Structure & Order Syntax
+
+### 1.1 Turn Execution Pipeline
+1. **Combat** (`START COMBAT`) — Full combat, bombardment, germ warfare, siege.
+2. **Pre-Departure** (`START PRE-DEPARTURE`) — Transfers, naming, landing/orbiting/deep, installs, unloads, disbands, base builds, repairs, scans, messages, diplomacy, economic transfers, destroys.
+3. **Jumps** (`START JUMPS`) — `JUMP`, `PJUMP`, `WORMHOLE`, `MOVE`, `VISITED`.
+4. **Production** (`START PRODUCTION`) — Per-planet `PRODUCTION PL <name>` blocks: `BUILD`, `CONTINUE`, `IBUILD`, `ICONTINUE`, `UPGRADE`, `RECYCLE`, `RESEARCH`, `DEVELOP`, `SHIPYARD`, `HIDE`, `AMBUSH`, `INTERCEPT`, `ESTIMATE`, diplomacy. Interceptions execute at end of production against ships that jumped in this turn.
+5. **Post-Arrival** (`START POST-ARRIVAL`) — Transfers (only to planets already inhabited by the species), landing/orbiting/deep (no `ORBIT` for ships that `MOVE`d this turn), repairs, scans, telescopes, terraforming, messages, diplomacy, economic transfers, `TEACH`, `DESTROY`, `AUTO`.
+6. **Strikes** (`START STRIKES`) — Limited combat (options 0–4 only; no bombardment, germ warfare, or siege). Ambushes prepared in Production fire here before normal combat. No game time elapses between Strikes of turn $T$ and Combat of turn $T+1$.
+7. **Post-Turn Housekeeping** — Population growth, colony attrition, homeworld 2% base growth, ship/starbase aging (+1), disbanded colony salvage, interspecies transactions, status report generation.
+
+### 1.2 Order File Syntax & Parsing
+- Sections are delimited by `START <section>` and `END` (or `END <section>`). Each section may appear at most once; sections may appear in any order in the file but **always execute in pipeline order** (1 → 6).
+- Comments start with `;` and run to end of line. Blank lines are ignored. Leading spaces/tabs are ignored.
+- Command words are case-insensitive and matched by their **first 3 characters** only; remaining characters are ignored.
+- Class abbreviations (2–5 chars) are mandatory on all entity/item references and case-insensitive.
+- **Name delimiters:** Names may contain spaces and any printable ASCII characters except `,`, `;`, and tabs. Max length: **31 characters** (truncate longer). Names **may not start with a digit**.
+  - A name not at end-of-line must be terminated by `,` or tab. Trailing spaces before `;` or EOL are stripped.
+  - Case is preserved from first definition for reports; all lookups are case-insensitive.
+  - Ship, transport, and starbase names must be **unique per species across all classes** (e.g., `CT Foo` and `FF Foo` conflict).
+  - Species names: minimum 7 characters recommended/enforced on setup form; avoid `$`, `!`, `"`.
+- **Zero-quantity rule (`0`):**
+  - Where applicable, `0` means "all available / as much as needed".
+  - In production commands (`BUILD`, `CONTINUE`, `UPGRADE`, `DEVELOP 0 ...`), an explicit `0` spends **only** planet production/RMs and **does not** draw Economic Units (EUs) from the treasury. Omitting the limit (e.g., `DEVELOP PL <name>`, `BUILD <ship>`, `CONTINUE <ship>`, `UPGRADE <ship>`) **does** draw EUs if needed.
+  - In `ATTACK 0` / `HIJACK 0`, `0` targets all declared `ENEMY` species at that battle location.
+  - In `ENEMY <n>` / `NEUTRAL <n>`, any numeric argument applies to **all** species (including unmet).
+
+---
+
+## 2. Galaxy, Stars & Planets
+
+### 2.1 Coordinates & Distance
+- 3D Cartesian integer coordinates `(X, Y, Z)` with `X, Y, Z >= 0` (in parsecs).
+- Euclidean distance: `d = sqrt((X2 - X1)^2 + (Y2 - Y1)^2 + (Z2 - Z1)^2)`.
+- A `(X, Y, Z)` triple is a **sector**. Most sectors are empty; star systems have 1–9 planets numbered `1..N` innermost to outermost.
+
+### 2.2 Star Spectral Class
+- Format: `[type][color][size]`
+  - Type: ` ` (main sequence), `d` (dwarf), `g` (giant), `D` (degenerate dwarf).
+  - Color: `O`, `B`, `A`, `F`, `G`, `K`, `M`.
+  - Size: `0` (hottest) through `9` (coolest).
+
+### 2.3 Planet Properties
+- **Planet Number (`p`):** `1..N` (orbit order).
+- **Diameter:** integer, in thousands of km.
+- **Gravity:** decimal, in Earth gravities (e.g., `1.00`). Used for Resort Colony eligibility (`<= homeworld gravity`); not used in LSN.
+- **Temperature Class (`TC`):** integer `1..30` (`1 = -273°C`, `2 = -240°C`, then `+30°C` per class up to `30 = 600°C`; Earth = `11`).
+- **Pressure Class (`PC`):** integer `0..29` (`0 = 0 atm` vacuum; `1..29 = 2^(PC - 10)` atm; Earth = `10`).
+- **Mining Difficulty (`MD`):** positive decimal; higher = harder to mine.
+- **Atmosphere:** up to 4 gases summing to 100% (empty if `PC = 0`).
+  - Gas symbols (13): `H2`, `CH4`, `He`, `NH3`, `N2`, `CO2`, `O2`, `HCl`, `Cl2`, `F2`, `H2O`, `SO2`, `H2S`.
+
+### 2.4 Life Support Needed (`LSN`)
+Computed per `(species, planet)`:
+- `+3` if the species' required gas is absent or outside the species' required `[min%, max%]` range.
+- `+3` for **each** gas in the planet's atmosphere that is poisonous to the species.
+- `+3 * |planet.TC - homeworld.TC|`.
+- `+3 * |planet.PC - homeworld.PC|`.
+- Colonization requires `species.LS >= LSN`. Otherwise the colony attempt fails / colony is destroyed.
+
+---
+
+## 3. Species Setup & Diplomacy
+
+### 3.1 Starting Tech Levels
+- Six tech levels (no hard upper cap): `MI` (Mining), `MA` (Manufacturing), `ML` (Military), `GV` (Gravitics), `LS` (Life Support), `BI` (Biology).
+- `MI = 10`, `MA = 10` fixed at start.
+- `ML + GV + LS + BI = 15` (any may be `0`).
+- **Zero-tech rules:**
+  - If a tech level is `0`, it cannot be raised by `RESEARCH` and receives no private-sector increases; it can only be unlocked via `TEACH` from another species.
+  - If `GV == 0`: species may only build sub-light ships.
+  - If `LS == 0`: ships have no defensive shields.
+- Homeworld starts with `shipyard_capacity = 1`, `LSN = 0`, no ships, no planetary defenses.
+
+### 3.2 Diplomatic Relations
+- Per directed pair `(species A -> species B)`: `NEUTRAL` (default), `ALLY`, or `ENEMY`.
+- Persists across turns until changed.
+- `ENEMY <n>` / `NEUTRAL <n>` (any integer): sets status for all species, including unmet species (for `ENEMY`, newly met species start as `ENEMY` instead of `NEUTRAL`).
+- `ALLY` requires a specific already-met species (no numeric wildcard).
+- **Effects of `ALLY`:**
+  - Allows ally ships to `LAND` on your populated planets (by planet number).
+  - Allows ally ships to use your Jump Portals (`PJUMP`).
+  - If an ally is attacked at a battle location where you are present, you automatically fight on the ally's side.
+  - Being attacked by a declared `ALLY` grants the attacker 1 **Surprise** round (unless you issued `BATTLE` at that sector) and triggers **Betrayal** (your status toward attacker automatically becomes `ENEMY` after the combat/strike phase; if one `ALLY` attacks another `ALLY`, the attacker's status toward you also becomes `ENEMY`).
+- **Effects of `ENEMY`:**
+  - Targeted by `ATTACK 0`, `HIJACK 0`, and `INTERCEPT`.
+  - Blocks `SEND`, `TEACH`, `IBUILD`, and `ICONTINUE` to that species.
+
+---
+
+## 4. Economy, Production & Colonies
+
+### 4.1 Raw Materials & Production Capacity
+- **Raw Material Units (`RM`) produced per turn:**
+  `RM_produced = floor((MI * MiningBase) / MD)`
+  - Unused `RM` carries over between turns. Newly produced `RM` is available in the same turn.
+- **Production Capacity (`PCap`) per turn:**
+  `PCap = floor(MA * ManufacturingBase)`
+  - Unused `PCap` does **not** carry over.
+- **Equal-spending rule:** Every 1 unit of production cost consumes `1 RM` + `1 PCap` (so max normal spend is `min(available_RM, PCap)`).
+- **Homeworld growth:** Homeworld `MiningBase` and `ManufacturingBase` each grow automatically by ~2% per turn.
+
+### 4.2 Modifiers Order (Colonies & Planets)
+Applied in this exact sequence:
+1. **Production Penalty** (applies to all planets, including mining/resort colonies and homeworld if terraformed):
+   `Penalty% = (100 * LSN) / LS`
+   - Reduces both `RM` production and `PCap` by `Penalty%`.
+   - If `LS == LSN`, penalty is 100% (0 output).
+2. **Economic Efficiency (`EE`)** (applies to **colonies only**, not homeworlds):
+   - Let `TotalBase = sum(MiningBase + ManufacturingBase)` across **all species' colonies on the same planet**.
+   - If `TotalBase <= 200.0`: `EE = 100%`.
+   - If `TotalBase > 200.0`:
+     `EE% = 100 * (200.0 + (TotalBase - 200.0) / 20) / TotalBase` (i.e., base above 200.0 has 5% normal effect).
+   - Multiply post-penalty production by `EE%` (truncate).
+3. **Fleet Maintenance Cost (FMC):**
+   - Base FMC per ship/starbase (including ships under construction):
+     - Warship: `tonnage / 500`
+     - Starbase: `tonnage / 1000`
+     - Transport: `tonnage / 2500`
+     - Sub-light discount: `-25%` on base cost.
+   - Species military discount: `discount% = floor(ML / 2)`.
+   - `TotalFMC = BaseFMC * (100 - discount%) / 100`.
+   - `FMC% = TotalFMC / TotalSpeciesProduction`. Each planet's spendable production is reduced by `FMC%`.
+   - If `TotalFMC > TotalSpeciesProduction`: excess is paid from species EU treasury. If still > 100%, the percentage over 100% is the percent chance of civil unrest, riots, and infrastructure destruction.
+4. **Siege Reduction** (if planet is under siege):
+   - Planet's spendable production reduced by `SiegeEffectiveness%` (max 95%). 25% of the lost production is converted to EUs and transferred to besieger(s) proportional to relative effectiveness.
+
+### 4.3 Economic Units (EUs)
+- Species-wide treasury; no ships or transfers needed between own planets.
+- **Generation:** Automatically created at end of a planet's production from any unused `min(RM, PCap)` at 1:1 (`1 RM + 1 PCap -> 1 EU`). Cannot be built via `BUILD`.
+- **Spending:** Automatically drawn when a planet's orders exceed normal spendable production (except on explicit `0`-quantity orders).
+  - **Colony spending cap:** A colony may spend at most `normal_production` in EUs (total max spend = `2 * normal_production`).
+  - **Homeworld:** No EU spending cap (unless recovering from bombing, during which spending is limited).
+
+### 4.4 Shipyard Capacity
+- Homeworld starts with `1` shipyard; colonies start with `0`.
+- Each `BUILD`, `CONTINUE`, `IBUILD`, or `ICONTINUE` for a **ship, transport, or starbase** consumes 1 shipyard slot on that planet for the turn. Excess orders are ignored. Other items do not use shipyards.
+- `SHIPYARD` (Production): adds `+1` shipyard to the planet. Max 1 per planet per turn. Cost = `10 * MA`. Forbidden on mining or resort colonies.
+
+### 4.5 Colony Types & Rules
+- **Restrictions:** Cannot colonize own homeworld (unless bombed, and only up to its highest pre-bombing economic base) or another species' homeworld (unless its population was completely wiped out by bombardment or germ warfare).
+- **Installation (`INSTALL` / `UNLOAD`):** Pre-Departure only (takes full turn).
+  - `1 CU + 1 IU -> +0.1 MiningBase`
+  - `1 CU + 1 AU -> +0.1 ManufacturingBase`
+  - `UNLOAD <ship|base>` transfers all `CU`, `IU`, `AU` from the ship/base to its current planet (orbiting or landed) and installs as many `IU` then `AU` as possible (including units already on the planet).
+- **Normal Colony:** `MiningBase > 0` and `ManufacturingBase > 0` (or base 0 with population).
+- **Mining Colony:** `MiningBase > 0` and `ManufacturingBase == 0`.
+  - Produces no available population.
+  - All `RM` produced is auto-sold to EUs at `floor(2 * RM / 3)`.
+  - `MD` gradually increases proportional to amount mined (only on mining colonies).
+  - EUs added to species treasury; spendable same turn on other planets only if the mining colony's `PRODUCTION` block appears earlier in the order file.
+  - Only allowed production order on a mining colony is `HIDE`.
+- **Resort Colony:** `ManufacturingBase > 0`, `MiningBase == 0`, `planet.Gravity <= homeworld.Gravity`, and `LSN < 6`.
+  - Produces no available population.
+  - `PCap` auto-converted to EUs at `floor(2 * PCap / 3)`.
+  - EUs added to species treasury (same ordering rule as mining colonies).
+  - Cannot build shipyards, cannot be hidden (`HIDE`), cannot run `DEVELOP` on itself.
+
+### 4.6 Population, Growth & Attrition
+- **Available Population:** Required 1:1 to `BUILD` `CU` or `PD` (not required for ships or other items). Unused available population does **not** carry over to the next turn.
+- **Colony Population Growth (normal colonies only):**
+  - Base rate: `10%` when `LSN == 0`, scaling down to `0%` when `LS == LSN` (with small random fluctuation).
+  - **Biology bonus** (colonies only, `BI >= 20`): `+floor(BI / 20)` percentage points.
+  - Growth becomes `available_population` units.
+- **Colony Attrition:** At end of turn, immediately after normal population growth, if `total_colony_population < 50` population units (and `> 0`), subtract `1` unit in priority order:
+  1. `available_population -= 1` (unreported)
+  2. `CU -= 1`
+  3. `PD -= 1`
+  4. `ManufacturingBase -= 0.1`
+  5. `MiningBase -= 0.1`
+
+### 4.7 Hidden Colonies (`HIDE` in Production)
+- Valid on normal colonies and mining colonies (including colonies with population and 0 installed base, at cost 0). Forbidden on homeworlds, resort colonies, or besieged planets.
+- Lasts 1 turn. Cost = `floor(MiningBase + ManufacturingBase)` at start of turn.
+- Hides the colony, landed ships, and ships under construction from aliens in the sector. Orbiting ships and starbases remain visible.
+- **Revealed if:** another species has population (`CU`/`PD`/bases) on the same planet (transferred in Pre-Departure and remaining until next turn), or detected by a Gravitic Telescope.
+
+### 4.8 Disbanding Colonies (`DISBAND PL <name>`)
+- Pre-Departure only. Forbidden on homeworld or besieged planet. Also deletes a named uncolonized planet record.
+- Immediate effects:
+  1. Converts bases back to units: `10 * (MiningBase + ManufacturingBase)` `CU`, `floor(5 * MiningBase)` `IU` (50% efficiency), `floor(5 * ManufacturingBase)` `AU` (50% efficiency).
+  2. Marks colony as `disbanded`; marks all landed ships (including under construction) and orbiting starbases as `salvage`. Any ship subsequently `LAND`ed or starbase `ORBIT`ed there is also marked `salvage`.
+  3. `salvage` units cannot execute `MOVE`, `ORBIT`, `JUMP`, `PJUMP`, or `WORMHOLE`, but **can** participate in `TRANSFER` and serve as Jump Portals (`PJUMP`) for other ships.
+- Post-Arrival cleanup: everything remaining on the disbanded planet, all `salvage` ships/starbases, and their cargo are converted to EUs at **50% of their normal `RECYCLE` value** and added to treasury. All planet name/colony records for this species are deleted.
+
+---
+
+## 5. Ships, Starbases, Items & Construction
+
+### 5.1 Ship & Transport Specifications
+- **Max Tonnage** (ships, transports, starbases): `5000 * MA`.
+- **Warship Carrying Capacity:** `tonnage / 10,000`.
+- **FTL Cost:** `tonnage / 100`.
+- **Sub-Light Cost:** `75%` of FTL cost (`-25%`). Class abbreviation gets suffix `S` (e.g., `FFS`, `TR10S`).
+- **Multi-turn construction:** Only ships and transports may be built over multiple turns (`BUILD` + `CONTINUE`). All other items must be built in 1 turn. Newly built ships start **landed** on the producing planet and are hidden from aliens (unless another species populates the same planet).
+
+| Min MA | Abbr | Class | Tonnage | Cargo Cap | FTL Cost | Sub-Light Cost |
+|---:|:---|:---|---:|---:|---:|---:|
+| 2 | `PB` | Picketboat | 10,000 | 1 | 100 | 75 |
+| 4 | `CT` | Corvette | 20,000 | 2 | 200 | 150 |
+| 10 | `ES` | Escort | 50,000 | 5 | 500 | 375 |
+| 20 | `FF` | Frigate | 100,000 | 10 | 1000 | 750 |
+| 30 | `DD` | Destroyer | 150,000 | 15 | 1500 | 1125 |
+| 40 | `CL` | Light Cruiser | 200,000 | 20 | 2000 | 1500 |
+| 50 | `CS` | Strike Cruiser | 250,000 | 25 | 2500 | 1875 |
+| 60 | `CA` | Heavy Cruiser | 300,000 | 30 | 3000 | 2250 |
+| 70 | `CC` | Command Cruiser | 350,000 | 35 | 3500 | 2625 |
+| 80 | `BC` | Battlecruiser | 400,000 | 40 | 4000 | 3000 |
+| 90 | `BS` | Battleship | 450,000 | 45 | 4500 | 3375 |
+| 100 | `DN` | Dreadnought | 500,000 | 50 | 5000 | 3750 |
+| 110 | `SD` | Super Dreadnought | 550,000 | 55 | 5500 | 4125 |
+| 120 | `BM` | Battlemoon | 600,000 | 60 | 6000 | 4500 |
+| 130 | `BW` | Battleworld | 650,000 | 65 | 6500 | 4875 |
+| 140 | `BR` | Battlestar | 700,000 | 70 | 7000 | 5250 |
+
+- **Transports (`TRn` / `TRnS`):** Any `n >= 1`, tonnage = `10,000 * n`, min MA = `2 * n`.
+  - Carrying Capacity: `(10 + floor(n / 2)) * n`.
+  - FTL Cost: `100 * n`; Sub-Light Cost: `75 * n`.
+  - Combat effectiveness: ~1/10 of a warship of the same tonnage.
+
+### 5.2 Starbases (`BAS`)
+- Built/incremented in multiples of `10,000` tons (`cost = 100` per 10,000 tons; payment amount mandatory and must be a multiple of 100).
+- Max tonnage: `5000 * MA`.
+- Carrying Capacity: `tonnage / 1000`.
+- Combat effectiveness: equal to a warship of the same tonnage.
+- Built in orbit around producing planet (or via `BASE` using `SU`: in orbit around source's planet, or in deep space **only if** sector has no star system). Cannot receive `DEEP` orders. Can be towed via `ORBIT` (within system) or `MOVE` (1 parsec) or use `WORMHOLE`. Cannot use `PJUMP`.
+- Effective age: weighted average of all tonnage additions.
+
+### 5.3 Items & High-Tech Catalog
+
+| Abbr | Name | Min Tech | Cost | Cargo | Notes |
+|:---|:---|:---|---:|---:|:---|
+| `RM` | Raw Material Unit | — | — | 1 | Produced by mining; recycles at 5:1 EU |
+| `CU` | Colonist Unit | — | 1 | 1 | Uses 1 available pop; cannot `IBUILD` |
+| `IU` | Colonial Mining Unit | — | 1 | 1 | Installs with 1 `CU` -> +0.1 MiningBase |
+| `AU` | Colonial Manufacturing Unit | — | 1 | 1 | Installs with 1 `CU` -> +0.1 MfgBase |
+| `PD` | Planetary Defense Unit | — | 1 | 3 | Uses 1 available pop; combat = 50t warship; siege = 2000t; no aging; cannot `IBUILD` |
+| `SU` | Starbase Unit | `MA >= 20` | 110 | 20 | `BASE [n] <src>, <BAS>`: +10,000t/unit (Pre-Dep) |
+| `DR` | Damage Repair Unit | `MA >= 30` | 50 | 1 | Consumed by `REPAIR`; age reduction = `floor(160000 * N / tonnage)` |
+| `GU1`–`GU9` | Aux Gun Unit Mk 1–9 | `ML >= 10*k` | `250*k` | `5*k` | Warships only; adds firepower of `50,000*k` ton ship (additive firepower, not tonnage) |
+| `SG1`–`SG9` | Aux Shield Gen Mk 1–9 | `LS >= 10*k` | `250*k` | `5*k` | Warships only; adds shield power of `50,000*k` ton ship (additive shield power, not tonnage) |
+| `FS` | Fail-Safe Jump Unit | `GV >= 20` | 25 | 1 | Auto-consumed on jump mishap to reroll |
+| `JP` | Jump Portal Unit | `GV >= 25` | 100 | 10 | On `BAS`; max ship tonnage = `10,000 * count` |
+| `FM` | Forced Misjump Unit | `GV >= 30` | 100 | 5 | On `BAS`; combat auto-fire; max target = `10,000 * count` |
+| `FJ` | Forced Jump Unit | `GV >= 40` | 125 | 5 | On `BAS`; non-lethal short-range counterpart to `FM` |
+| `GT` | Gravitic Telescope | `GV >= 50` | 500 | 20 | On `BAS`; `TELESCOPE` range = `min(floor(count/2), floor(GV/10))` |
+| `FD` | Field Distortion Unit | `LS >= 20` | 50 | 1 | Active iff count == `tonnage / 10,000` |
+| `TP` | Terraforming Plant | `BI >= 40` | `floor(50000 / BI)` | 100 | Consumed by `TERRAFORM`; `LSN` plants fully terraform |
+| `GW` | Germ Warfare Bomb | `BI >= 50` | 1000 | 100 | Used in `ENGAGE 6` combat |
+
+### 5.4 Aging, Upgrades & Field Repairs
+- **Aging:** Ships and starbases age `+1` per turn after completion. Max non-destroyed age is `49`; reaching `50` in combat destroys the ship. Other items (including `PD`) do not age.
+- **Age penalty:** Every operation's probability of success, weapon firepower, and shield absorption is reduced by `2 * age` percent (i.e., multiplied by `(100 - 2 * age) / 100`).
+- **Upgrade (`UPGRADE` in Production):** Ship/starbase must be in same sector as producing planet; cannot both jump and upgrade in the same turn.
+  - `AgeReduction = floor(40 * AmountSpent / OriginalCost)`
+  - `Cost = ceil(DesiredAgeReduction * OriginalCost / 40)` (for `BAS`, `OriginalCost = tonnage / 100`).
+  - Omitting amount reduces age to `0` (then end-of-turn aging brings it to `1`).
+- **Field Repair (`REPAIR` in Pre-Departure or Post-Arrival):**
+  - `REPAIR <ship|base>[, n]`: consumes `n` onboard `DR`s (`0` = all onboard up to age 0; omitted = exact count needed for age 0, must be onboard). `AgeReduction = floor(160,000 * N / tonnage)`, clamped to age `>= 0`.
+  - `REPAIR <x y z> [target_age]`: pools `DR`s from all ships/starbases/transports in sector, repairing most heavily damaged first down to `target_age` (default `0`).
+
+### 5.5 Recycling (`RECYCLE` in Production)
+- Item/ship/starbase must be on or orbiting the producing planet. Cannot jump and recycle in same turn.
+- Cannot recycle `MiningBase` or `ManufacturingBase`.
+- Cargo on a recycled ship is transferred to the planet first (not auto-recycled).
+- Recycling `CU` or `PD` restores `available_population` by the recycled count.
+- **EU payout** (available to spend immediately in subsequent orders in the same turn):
+  - `RM`: `floor(qty / 5)` (5:1).
+  - Other non-aging items: `floor(OriginalCost / 2)`.
+  - Ships under construction: `floor(AmountSpentSoFar / 2)`.
+  - Completed ships & starbases: `floor((3 * OriginalCost / 4) * (60 - age) / 50)`.
+
+### 5.6 Interspecies Construction (`IBUILD` / `ICONTINUE` in Production)
+- Requires `MA >= 25`. Target species must be met and **not** `ENEMY`.
+- Cannot `IBUILD` `CU` or `PD`.
+- Must complete in the current turn (no partial ships; `BAS` still requires tonnage spend multiple of 100).
+- **Premium:** `+10%` (**round up**) of **total** item/ship/starbase value (for `ICONTINUE`, 10% of full total value, not just remaining cost).
+- `ICONTINUE` only works on a ship/starbase currently owned by the builder (can be used on a starbase previously received from another species).
+- Completed ships/starbases are placed in orbit around the producing planet and ownership transfers to recipient.
+- Other items are added to recipient's colony inventory on the same planet (if recipient has no name for that planet, auto-executes `NAME` using builder's planet name).
+- Tech-dependent costs (e.g., `TP`) use **builder's** tech; items/ships always **operate** at **owner's** tech.
+
+### 5.7 `DEVELOP` Command (Production)
+- Modes:
+  1. `DEVELOP [limit] <PL colony>, <transport>`: fills transport's remaining cargo with balanced `CU`/`IU`/`AU` (or `CU` only if normal colony has enough projected next-turn production to build its own `IU`/`AU`, and auto-generates build orders for the colony; `CU`+`AU` for resort; `CU`+`IU` for mining; uncolonized planets only supported as normal colonies). Auto-loads transport at end of production and generates next-turn `JUMP` order to colony if transport is in sector.
+  2. `DEVELOP [limit] <PL colony>` (same sector): uses producing planet's remaining available pop, auto-transfers to colony, generates next-turn `INSTALL` order.
+  3. `DEVELOP [limit]` (no target, on normal colony): uses own remaining available pop, builds `CU` + balanced `IU`/`AU`, generates next-turn `INSTALL` order. Forbidden on mining/resort colonies.
+- Forbidden on homeworld unless bombed (up to original base).
+- `limit` omitted -> spends EUs if needed; `limit == 0` -> spends only planet balance (no EUs).
+
+---
+
+## 6. Movement, Transfers & Visibility
+
+### 6.1 Interstellar Movement (Jumps Phase)
+- Only ships/starbases existing at turn start may execute Jump-phase orders (not newly built ships).
+- **`JUMP <ship>, <x y z | PL name>`:** FTL ships only. To `PL name` -> arrives in orbit around planet; to `x y z` -> arrives in deep space.
+- **Mishap Probability:**
+  `P_mishap% = (Distance^2) / GV` (to 2 decimal places), modified by ship age (`(100 - 2*age)/100` applied to success probability).
+  - If first check fails -> mishap:
+    - If ship carries `FS` (Fail-Safe Jump Unit): destroy 1 `FS` and reroll (repeats while `FS` remain).
+    - Otherwise, roll a **second check** with the same probability: if second check also fails -> ship self-destructs; else -> mis-jump (arrives at random wrong coordinates).
+- **`WORMHOLE <ship|base>[, PL name]`:** Requires natural wormhole at current sector. Only FTL travel method for starbases. 0% mishap probability. Optional `PL name` (must be at exit sector) puts ship in orbit; else deep space.
+- **`PJUMP <ship>, <x y z | PL name>, <BAS portal>`:** Uses Jump Portal starbase (`max_tonnage = 10,000 * JP_count`, single starbase only; cannot combine across starbases). Works for sub-light and FTL ships (not starbases). Uses **starbase's age** and **starbase owner's `GV`** for mishap probability; only the jumping ship can mis-jump/self-destruct; only `FS` on the jumping ship apply. May use an `ALLY`'s portal.
+- **`MOVE <ship|base>, <x y z>`:** Sub-light move by exactly `1` parsec along one axis (`|dx| + |dy| + |dz| == 1`). 0% mishap. 1 per turn. Cannot be `INTERCEPT`ed.
+
+### 6.2 Intra-System Movement (`LAND`, `ORBIT`, `DEEP`)
+- Allowed in Pre-Departure or Post-Arrival; ship must be in same sector as planet.
+- `LAND` / `ORBIT` accept planet name or planet number; if omitted, uses ship's current orbiting/landed planet.
+- `DEEP` moves ship to deep space; forbidden for `BAS`.
+- **Landing restrictions:** Cannot land on uninhabited planets. Can land on own populated planet, or another species' populated planet **only** by planet number and **only** if at least one species populating the planet has declared you `ALLY` (granting/denying species are notified).
+- **Picket-duty restriction:** A post-arrival `ORBIT` order is **rejected** for any ship that entered the sector via `MOVE` this turn.
+
+### 6.3 Transfers (`TRANSFER` & `BUILD` Auto-Transfer)
+- `TRANSFER <n> <ab> <src>, <dst>` (Pre-Departure or Post-Arrival): between any two ships/starbases/planets in the same sector. Planets must be specified by `PL name`. Unlimited per turn.
+- **Post-arrival planet restriction:** `TRANSFER` to a planet in Post-Arrival is allowed **only if** the planet is already inhabited by the transferring species. New colonies must transfer in Pre-Departure.
+- **`BUILD <n> <ab> <PL|ship>`** (optional auto-transfer): equivalent to `BUILD` + Post-Arrival `TRANSFER`. Ship must be in sector by end of turn; transfers up to available cargo capacity silently (no error on partial/failed transfer). Ignored if transferring between two planets and either is under siege.
+
+### 6.4 Visibility, Scans, Telescopes & Field Distortion
+- **Automatic sector presence detection:** Any species with a ship or populated planet in a sector automatically sees:
+  - Alien ships/starbases in orbit or deep space.
+  - Non-hidden alien colonies and their approximate `MiningBase + ManufacturingBase`.
+  - **Hidden from aliens:** Landed ships and ships under construction on a planet where the alien has no population; hidden colonies (`HIDE`).
+  - **Shared planet rule:** If two species both have population on the same planet, ALL ships (landed or under construction), `PD`, and colonies on that planet are visible to both.
+- **`SCAN <ship>`** (Pre-Departure or Post-Arrival): returns physical planet table + LSN + presence of natural wormhole (not exit coordinates) for ship's current sector.
+- **`TELESCOPE <BAS>`** (Post-Arrival, 1/turn/base, `GV >= 50`):
+  - Range = `min(floor(GT_count / 2), floor(GV / 10))` parsecs.
+  - Detects alien ships/starbases in orbit/deep space (including empty sectors), populated planets (with approximate economic base; may detect `HIDE` colonies), and `GT` count on detected alien starbases.
+  - Detection probability scales with observer's `GV`, target size/industry, and hiding status. **Cannot** detect landed ships, ships under construction, or field-distorted ships/starbases.
+  - **Counter-detection:** Checked once per observed orbiting ship/starbase (not planets or landed ships):
+    - Normal ship/base: `P_detect% = 2 * (target.GV - observer.GV)` (if `<= 0`, 0%).
+    - Base with `NGT` telescopes (all `GT`s count): `P_detect% = 2 * NGT + 2 * (target.GV - observer.GV)`.
+    - If detected, watched species learns observer's telescope sector; observer is not notified.
+- **Field Distortion (`FD`, `LS >= 20`):**
+  - Active on a ship/starbase iff `FD_count == tonnage / 10,000` **and** ship is not landed.
+  - Shown to others as `<class> ???` (sub-light `S` stripped) owned by `SP <random_id>` (stable per species until `LS` changes; collisions possible).
+  - Invisible to `TELESCOPE`. Treated as `ENEMY` for `INTERCEPT`.
+  - **In combat:** Active only if **all** of the species' ships/starbases in the sector are field-distorted **and** the species has no populated planets in the sector. Reduces enemy chance-to-hit by `25%`.
+  - **Loss of distortion:** If any active `FD` unit is destroyed by damage passing through shields (or ship is destroyed in combat/intercept/ambush), or if the species attempts a siege, true ship/species identity is revealed.
+
+---
+
+## 7. Warfare & Combat
+
+### 7.1 Battle Setup & Engagement Options
+- `BATTLE <x y z>` sets sector context for subsequent combat orders (`ENGAGE`, `ATTACK`, `HIJACK`, `HIDE`, `TARGET`, `WITHDRAW`, `HAVEN`, `SUMMARY`).
+- **Battle precondition:** At least one participant must have a warship, starbase, or `PD` at the engagement location (transports alone cannot trigger combat).
+- **Engagement options (`ENGAGE <opt> [planet_no]`):**
+  - `0` — Defense in-place (default if no `ENGAGE` given). Fight only if attacked at current location.
+  - `1` — Deep space defense. Defend only if attacked; intercept attacker in deep space to keep fight away from planets.
+  - `2 <p>` — Planet defense for planet `p`.
+  - `3` — Deep space attack. Fight enemy in deep space (no battle if enemy does not meet in deep space).
+  - `4 <p>` — Planet attack on planet `p` (military targets: ships, starbases, `PD`; minimizes civilian damage).
+  - `5 <p>` — Planet bombardment on `p` (Combat phase only): `4`, then bombard population/infrastructure.
+  - `6 <p>` — Germ warfare on `p` (Combat phase only): `4`, then deploy all present `GW` bombs.
+  - `7 <p>` — Besiege `p` (Combat phase only): `4`, then impose siege.
+- **Strike phase restriction:** Options `5`, `6`, `7` are forbidden in `START STRIKES`.
+- **Deep space intercept rounds:** If defender engages in deep space (`1` or `3`) and attacker attacks a planet (`4`–`7`):
+  - If `defender.ML > attacker.ML`: `N = defender.ML - attacker.ML` rounds occur in deep space before battle moves to the planet.
+  - Else: `1` round in deep space.
+
+### 7.2 Combat Mechanics
+- **Offense/Defense:** Scales superlinearly with single-ship tonnage (1 large ship >> multiple small ships of equal total tonnage), `ML` (offense), `LS` (defense/shields), age penalty (`-2*age%`), and additive `GU`/`SG` units (warships only). Transports have ~1/10 combat power. `PD` = 50t warship per unit.
+- **Damage:** Applied as ship age increase; `age >= 50` = destroyed. Damage passing through shields may silently destroy cargo (including `DR`, `FD`, etc.).
+- **Surprise:** Occurs only when attacked by a declared `ALLY` and defender did **not** issue `BATTLE` at that sector -> attacker gets 1 free round with defender shields down.
+- **`TARGET <1|2|3|4>`:** Concentrate fire on `1`=warships, `2`=transports, `3`=starbases, `4`=PD (last `TARGET` per battle wins; fallback to other targets if none available).
+- **`HIDE <ship>` (Combat/Strikes):** Landed ships only (ignored if orbiting/deep). Ship stays out of battle (and subsequent bombardment/siege) unless owner starts losing. Hidden transports cannot be targeted until owner starts losing.
+- **`HIJACK <sp | SP n | 0>`:** Like `ATTACK`, but hijacking species fights at **25%** normal offensive and defensive capability (applies to **all** of that species' combat in that battle even if also `ATTACK`ing another species; full strength resumes for post-combat bombardment/siege). "Destroyed" enemy ships/cargo are captured and auto-sold for their normal `RECYCLE` EU value. `PD` cannot be hijacked (destroyed instead).
+- **`WITHDRAW <n1> <n2> <n3>`** (default `0 50 50`) & **`HAVEN <x y z>`**:
+  - `n1` = max transport age (`0` = withdraw only with fleet); `n2` = max warship age; `n3` = max fleet loss % (destroyed + withdrawn; `0` = withdraw ASAP).
+  - Withdrawing ships jump to `HAVEN` (or random nearby sector if none); explicit `JUMP` orders ignored. Strike-phase withdrawals are tagged `WD` and auto-jump in next turn's Jump phase.
+- **`SUMMARY`:** Omits misses and non-lethal hits from combat log.
+
+### 7.3 Forced Misjump (`FM`) & Forced Jump (`FJ`) Units
+- Carried on `BAS`, auto-fired during combat (cannot target starbases; single starbase only; max target tonnage = `10,000 * unit_count`).
+- **Base probability:** `2 * (attacker.GV - target.GV) + 2 * excess_units` percent (can be negative before excess units).
+- `FM`: forces target to random `(x, y, z)` in `[0..99]^3` (normal mishap/self-destruct applies; `FS` does not prevent misjump, only helps prevent self-destruct).
+- `FJ`: short-range controlled jump (normally non-lethal).
+- Strike-phase forced jumps are tagged `FJ` and auto-jump in next turn's Jump phase (explicit `JUMP` ignored).
+
+### 7.4 Annihilation: Bombardment & Germ Warfare
+- Triggered after all defender ships, starbases, and `PD` at planet `p` are destroyed.
+- **Bombardment (`ENGAGE 5`):** Reduces population and mining/manufacturing bases based on attacker firepower vs. planet population/infrastructure. Always deals some damage.
+- **Germ Warfare (`ENGAGE 6`, `BI >= 50`):**
+  - Each `GW` bomb present rolls independently: `P_success% = 50 + 2 * (attacker.BI - defender.BI)`.
+  - If >= 1 bomb succeeds: defender population and mining/manufacturing bases on planet are completely destroyed; planet is looted (EUs added to attacker treasury); planet may be colonized next turn.
+- **Homeworld recovery:** A bombed homeworld may be recolonized by its original species (and targeted by `DEVELOP`) up to its highest historical economic base.
+
+### 7.5 Siege & Assimilation
+- **Siege (`ENGAGE 7`, Combat phase only):** Must be re-issued every turn (forgets prior sieges at combat start). Besieging ships must remain in sector all turn (cannot jump/withdraw). Requires >= 1 warship or starbase (PD alone cannot besiege).
+- **Effectiveness** (capped at **95%**):
+  ```
+  ProductionBase = (MI * MiningBase) + (MA * ManufacturingBase)
+  Effectiveness  = (EffectiveTonnage * attacker.ML) / (ProductionBase * (defender.ML + 1))
+  ```
+  - Warship: `100%` tonnage; Starbase: `25%` tonnage; Transport: `0`; Besieger's `PD` on besieged planet: `2000` tons each.
+  - Multi-planet siege by same ship: divide ship's effectiveness by number of planets it besieges.
+- **Siege Effects:**
+  - Defender's spendable production reduced by `Effectiveness%`; `25%` of lost production goes to besieger(s) as EUs (split by relative effectiveness).
+  - Detection probability `P_det = Effectiveness%` (or **95%** for ship/`PD` construction if besieger also has population on the planet):
+    - `BAS` construction: **100%** detected and destroyed.
+    - Ship construction (even partial): `P_det` -> destroyed.
+    - `PD` construction: `P_det` -> all `PD` on planet destroyed.
+    - Other items: never detected.
+    - Intra-system `TRANSFER` to/from besieged planet: `P_det` -> items destroyed.
+    - `SEND` EUs: never detected.
+    - Secret `LAND` on besieged planet: `P_det` -> besieger notified of landing (ship not shown in report); owner told detected / not detected / may have been detected.
+  - Besieged planet cannot `HIDE`, `DISBAND`, `AMBUSH`, `INTERCEPT`, or `BUILD` auto-transfer to/from another planet.
+- **Assimilation** (colonies only, never homeworlds):
+  - Triggers when: `SiegeEffectiveness == 95%`, besieger has a colony on the same planet, and besieger's effective installed population `> 20%` of besieged colony's effective installed population.
+  - Only **installed** bases count (not available pop, `CU`, `PD`), using **effective** base (base > 200.0 counts at 5%).
+  - Result: **50%** of besieged colony's `MiningBase` and `ManufacturingBase` + all inventory transfer to besieger's colony (split by relative effectiveness if multiple besieging colonies); besieged colony is deleted.
+
+### 7.6 Ambush (`AMBUSH <n>` in Production + `START STRIKES`)
+- Forbidden on besieged planets. Cumulative across planets and collaborating species in the sector.
+- Fires in **Strike Phase** before normal combat, **only** if ambusher issues `BATTLE` and `ATTACK` orders in Strikes. Wasted if no targeted enemy arrives.
+- **Effective Aging added to each enemy ship** (age `> 49` = destroyed):
+  `EffectiveAging = floor((10,000 * TotalSpent) / (WT + TT / 10))`
+  where `WT` = total enemy warship tonnage, `TT` = total enemy transport tonnage.
+  - Scaled by ratio of ambushing warship tonnage to ambushed warship tonnage.
+  - **Natural wormhole entry:** Effective Aging is **doubled** (`2x`).
+
+### 7.7 Interception (`INTERCEPT <n>` in Production)
+- Forbidden on besieged planets. Cumulative across own planets in sector; **not** combined across different species. Unused funds do not carry over.
+- Executes at end of Production against ships of `ENEMY` species (plus any **field-distorted** ship) that entered the sector this turn via `JUMP`, `PJUMP`, or `WORMHOLE` (**never** `MOVE`).
+- Eligible arriving ships are selected in **random order** one by one:
+  - **Size caps** (waived completely if ship entered via **natural wormhole**): max `50,000` tons for warships, `200,000` tons for transports. Selecting a ship over the cap **immediately terminates** interception.
+  - **Destroy cost:** Warship = `tonnage / 100` (`100 * tonnage / 10,000`); Transport = `tonnage / 1000` (1/10 of warship).
+  - If `remaining_funds >= cost`: ship is destroyed, `remaining_funds -= cost`, continue.
+  - If `remaining_funds < cost`: **immediately terminate** interception (remaining funds wasted).
+- Destroyed ships are reported to owner as disappeared without a trace; failed interceptions are unreported to target.
+
+---
+
+## 8. Research, Knowledge, Terraforming & Misc
+
+### 8.1 Research (`RESEARCH <n> <tech>` in Production)
+- Spends `n` (`RM` + `PCap` / EUs) on `tech` (`MI|MA|ML|GV|LS|BI`). Tech gains apply species-wide.
+- Forbidden if current `tech == 0`.
+- **Unaided research:** Random; average cost to gain +1 from level `L` is `L^2`. Private sector may also grant small free increases (if `tech > 0`).
+- **With transferred knowledge (`TEACH`):** Deterministic, 25% discount per level while `current_level < knowledge_level`:
+  `Cost(L -> L+1) = L^2 - floor(0.25 * L^2)` (e.g., `19 -> 20`: `361 - 90 = 271`).
+  Any funds remaining after reaching `knowledge_level` spill into normal random research.
+
+### 8.2 Knowledge Transfer (`TEACH <tech> [max_level] SP <name>`)
+- Post-Arrival only. Recipient must be met and not `ENEMY`.
+- Raises recipient's `knowledge_level` for `tech` up to `min(donor.tech, max_level)` (defaults to `donor.tech`). Unlimited per turn.
+- Not logged on donor report; logged on recipient report only if it raises recipient's knowledge level.
+
+### 8.3 Tech Estimation (`ESTIMATE SP <name>`)
+- Production phase. Cost = `25`. Target must be met. Returns estimates of all 6 tech levels; accuracy increases with `(estimator.tech - target.tech)`.
+
+### 8.4 Terraforming (`TERRAFORM [n] PL <name>`)
+- Post-Arrival only. Requires `BI >= 40`. Consumes `n` `TP`s from planet inventory (`0` or omitted = all available up to `LSN`). Takes effect immediately; permanent unless counter-terraformed.
+- Full terraforming requires `LSN` plants. Partial terraforming reduces `LSN` in strict priority order:
+  1. Eliminate poisonous gases
+  2. Add required gas
+  3. Modify temperature class toward homeworld
+  4. Modify pressure class toward homeworld
+
+### 8.5 Other Operations
+- **`SEND <n> SP <name>`** (Pre-Departure or Post-Arrival): transfers `n` EUs (`0` = all) to non-`ENEMY` species.
+- **`MESSAGE SP <name> ... ZZZ`** (Pre-Departure or Post-Arrival): sends text message to met species; terminated by line starting with `ZZZ`.
+- **`NAME <x y z p> PL <name>`** (Pre-Departure): names planet `p` at `(x,y,z)` for this species and marks sector as visited. (Naming non-existent planet is rejected and flags GM.)
+- **`VISITED <x y z>`** (Jumps): marks star-bearing sector as visited for `AUTO` scouting; ignored if sector has no star.
+- **`DESTROY <ship|base>`** (Pre-Departure or Post-Arrival): destroys ship/starbase and all cargo anywhere; 0 salvage.
+- **`AUTO`** (Post-Arrival): generates next-turn template orders:
+  1. Transports carrying `CU`s not in home sector, at planet with `base < 200`: `UNLOAD`, `JUMP` back to last `CU`-loading planet, `DEVELOP` at that planet.
+  2. `TR1`s: `JUMP` to nearest unvisited star (or `???` if all visited) + `SCAN` in Post-Arrival if in uninhabited sector.
+  3. All other ships: `JUMP ???` placeholder.
+  4. Planets with excess `RM`: `RECYCLE` excess `RM`.
+  5. Colonies with `base < 200` and `available_pop > 0`: `DEVELOP`.
+  6. Homeworld / colonies with `base >= 200`: `DEVELOP` for same-sector colonies with `base < 200`.
+  7. Starbases: `CONTINUE` up to `MA` tonnage limit.
+  8. Ships under construction: `CONTINUE` to finish.
+  9. Re-emits `AUTO` for next turn.
+
+---
+
+## 9. Complete Command Reference
+
+| Command | Phase(s) | Arguments | Summary |
+|:---|:---|:---|:---|
+| `START` | Top-level | `<section>` | Begin section (`COMBAT`, `PRE-DEPARTURE`, `JUMPS`, `PRODUCTION`, `POST-ARRIVAL`, `STRIKES`) |
+| `END` | Top-level | `[section]` | End current section |
+| `ALLY` | Pre-Dep, Prod, Post-Arr | `SP <name>` | Declare met species ally |
+| `ENEMY` | Pre-Dep, Prod, Post-Arr | `SP <name> \| <n>` | Declare species (or all) enemy |
+| `NEUTRAL` | Pre-Dep, Prod, Post-Arr | `SP <name> \| <n>` | Declare species (or all) neutral |
+| `BATTLE` | Combat, Strikes | `<x y z>` | Set battle sector |
+| `ENGAGE` | Combat, Strikes | `<0..7> [p]` | Engagement mode (`5..7` Combat only) |
+| `ATTACK` | Combat, Strikes | `SP <name> \| SP <n> \| 0` | Target species / FD id / all enemies |
+| `HIJACK` | Combat, Strikes | `SP <name> \| SP <n> \| 0` | Capture ships (25% combat power) |
+| `HIDE` | Combat, Strikes | `<ship>` | Hold landed ship in reserve |
+| `TARGET` | Combat, Strikes | `<1\|2\|3\|4>` | Prioritize warships/transports/bases/PD |
+| `WITHDRAW` | Combat, Strikes | `<n1> <n2> <n3>` | Transport age / warship age / fleet loss % |
+| `HAVEN` | Combat, Strikes | `<x y z>` | Withdrawal jump destination |
+| `SUMMARY` | Combat, Strikes | — | Abbreviated combat log |
+| `NAME` | Pre-Dep | `<x y z p> PL <name>` | Name planet and mark sector visited |
+| `TRANSFER` | Pre-Dep, Post-Arr | `<n> <ab> <src>, <dst>` | Move items within sector (Post-Arr to inhabited PL only) |
+| `INSTALL` | Pre-Dep | `[<n> <IU\|AU>] PL <name>` | Install `IU`/`AU` with `CU`s (no qty = all) |
+| `UNLOAD` | Pre-Dep | `<ship\|base>` | Transfer + install all `CU`/`IU`/`AU` to current planet |
+| `LAND` | Pre-Dep, Post-Arr | `<ship>[, <PL\|p>]` | Land on own or ally-permitted planet |
+| `ORBIT` | Pre-Dep, Post-Arr | `<ship\|base>[, <PL\|p>]` | Orbit planet (rejected Post-Arr after `MOVE`) |
+| `DEEP` | Pre-Dep, Post-Arr | `<ship>` | Move ship to deep space (not `BAS`) |
+| `DISBAND` | Pre-Dep | `PL <name>` | Disband colony (not homeworld/besieged) |
+| `BASE` | Pre-Dep | `[n] <src>, <BAS>` | Build/expand starbase using `SU`s |
+| `REPAIR` | Pre-Dep, Post-Arr | `<ship\|base>[, n] \| <x y z> [age]` | Field-repair using `DR`s |
+| `DESTROY` | Pre-Dep, Post-Arr | `<ship\|base>` | Scuttle ship/starbase and cargo |
+| `SCAN` | Pre-Dep, Post-Arr | `<ship>` | Scan current star system |
+| `SEND` | Pre-Dep, Post-Arr | `<n> SP <name>` | Transfer EUs to non-enemy |
+| `MESSAGE` / `ZZZ` | Pre-Dep, Post-Arr | `SP <name>` ... `ZZZ` | Send message to met species |
+| `JUMP` | Jumps | `<ship>, <x y z \| PL>` | FTL jump |
+| `WORMHOLE` | Jumps | `<ship\|base>[, PL]` | Traverse natural wormhole |
+| `PJUMP` | Jumps | `<ship>, <loc>, <BAS>` | Jump via portal starbase |
+| `MOVE` | Jumps | `<ship\|base>, <x y z>` | Sub-light 1-parsec axial move |
+| `VISITED` | Jumps | `<x y z>` | Mark star sector visited |
+| `PRODUCTION` | Production | `PL <name>` | Select producing planet |
+| `BUILD` | Production | `<n> <ab> [dst] \| <ship>[, n] \| <BAS>, <n>` | Build items, ships, or starbases |
+| `CONTINUE` | Production | `<ship>[, n] \| <BAS>, <n>` | Continue ship or expand starbase |
+| `IBUILD` | Production | `SP <name>, <n> <ab> \| <ship> \| <BAS>, <n>` | Interspecies build (`MA >= 25`, +10%) |
+| `ICONTINUE` | Production | `SP <name>, <ship> \| <BAS>, <n>` | Complete & transfer ship/base (+10% total) |
+| `UPGRADE` | Production | `<ship\|base>[, n]` | Reduce age at producing planet |
+| `RECYCLE` | Production | `<n> <ab> \| <ship\|base>` | Salvage to EUs |
+| `RESEARCH` | Production | `<n> <tech>` | Spend on tech research |
+| `DEVELOP` | Production | `[n] [PL [, ship]]` | Auto-build balanced colony units |
+| `SHIPYARD` | Production | — | +1 shipyard (cost `10 * MA`, max 1/turn) |
+| `HIDE` | Production | — | Hide colony for 1 turn |
+| `AMBUSH` | Production | `<n>` | Fund Strike-phase ambush |
+| `INTERCEPT` | Production | `<n>` | Fund immediate jump interception |
+| `ESTIMATE` | Production | `SP <name>` | Estimate target's 6 tech levels (cost 25) |
+| `TEACH` | Post-Arr | `<tech> [n] SP <name>` | Transfer tech knowledge to non-enemy |
+| `TELESCOPE` | Post-Arr | `<BAS>` | Operate Gravitic Telescope (1/turn/base) |
+| `TERRAFORM` | Post-Arr | `[n] PL <name>` | Consume `TP`s to lower `LSN` |
+| `AUTO` | Post-Arr | — | Auto-generate next-turn order template |
