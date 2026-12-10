@@ -238,7 +238,7 @@ export default function Species({ game, species, unassignedPlayers, unclaimedSys
 
                 <div className="flex flex-wrap items-center gap-2">
                     <Button outline href={`/games/${game.id}/galaxy`}>
-                        Open Galaxy
+                        Manage Galaxy
                     </Button>
                     <Button outline href={`/games/${game.id}`}>
                         <ArrowLeftIcon />

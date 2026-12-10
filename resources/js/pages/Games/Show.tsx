@@ -89,7 +89,7 @@ export default function Show({
                         href={`/games/${game.id}/galaxy`}
                         className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
                     >
-                        {galaxySummary.state === 'unconfigured' ? 'Open Galaxy Setup' : 'Open Galaxy'}
+                        {galaxySummary.state === 'unconfigured' ? 'Open Galaxy Setup' : 'Manage Galaxy'}
                     </Link>
                 </div>
             )}
