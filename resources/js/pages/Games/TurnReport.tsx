@@ -243,15 +243,17 @@ export default function TurnReportPage({ game, report, canManage, speciesLinks }
                                                 <span className="text-lg font-semibold text-zinc-900 dark:text-white">
                                                     {tech.value}
                                                 </span>
-                                                <span
-                                                    className={`font-mono text-xs font-medium ${
-                                                        tech.delta > 0
-                                                            ? 'text-emerald-600 dark:text-emerald-400'
-                                                            : 'text-zinc-500 dark:text-zinc-400'
-                                                    }`}
-                                                >
-                                                    {formatTechDelta(tech.delta)}
-                                                </span>
+                                                {tech.delta !== 0 && (
+                                                    <span
+                                                        className={`font-mono text-xs font-medium ${
+                                                            tech.delta > 0
+                                                                ? 'text-emerald-600 dark:text-emerald-400'
+                                                                : 'text-red-600 dark:text-red-400'
+                                                        }`}
+                                                    >
+                                                        {formatTechDelta(tech.delta)}
+                                                    </span>
+                                                )}
                                             </div>
                                         </div>
                                     ))}

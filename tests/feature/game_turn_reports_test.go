@@ -215,9 +215,51 @@ func TestTurnReportAuthorizationAndVisibility(t *testing.T) {
 	client.ActingAs(&gm).Get(turn1ReportPath).AssertOK().AssertInertia("Games/TurnReport")
 	client.ActingAs(&player1).Get(turn1ReportPath).AssertForbidden()
 
+	// Simulate a Turn 1 tech increase (+1 ML) and verify temporal history and delta reporting.
+	if _, err := db.Table("world_species_techs").
+		WhereEq("game_id", game.ID).
+		WhereEq("species_id", sp1.ID).
+		WhereEq("tech", models.TechML).
+		WhereEq("turn_no", 1).
+		Update(client.Context(), db.Values{"level": 11}); err != nil {
+		t.Fatal(err)
+	}
+
 	// Release Turn 2 -> Player 1 can now view Turn 1 report.
 	client.ActingAs(&gm).Post(client.Route("games.turns.release.store", "game", &game), nil).AssertRedirect(turnsPath)
 	client.ActingAs(&player1).Get(turn1ReportPath).AssertOK().AssertInertia("Games/TurnReport")
+
+	// Verify temporal history: Turn 0 keeps its original tech levels with zero deltas,
+	// while Turn 1 records the +1 ML delta.
+	turnZeroAfter, err := actions.FindTurnByNo(client.Context(), game.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report0After, err := actions.LoadTurnReport(client.Context(), &game, &turnZeroAfter, &reloadedSp1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report0After.Species.Techs != report.Species.Techs {
+		t.Fatalf("expected Turn 0 tech history to remain unchanged: got %+v, want %+v", report0After.Species.Techs, report.Species.Techs)
+	}
+	if report0After.Species.TechDeltas != (actions.SpeciesTechLevels{}) {
+		t.Fatalf("expected Turn 0 tech deltas to remain zero, got %+v", report0After.Species.TechDeltas)
+	}
+
+	turnOneAfter, err := actions.FindTurnByNo(client.Context(), game.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report1After, err := actions.LoadTurnReport(client.Context(), &game, &turnOneAfter, &reloadedSp1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report1After.Species.Techs.ML != 11 || report1After.Species.TechDeltas.ML != 1 {
+		t.Fatalf("expected Turn 1 ML=11 (+1), got level=%d delta=%d", report1After.Species.Techs.ML, report1After.Species.TechDeltas.ML)
+	}
+	if report1After.Species.TechDeltas.MI != 0 || report1After.Species.TechDeltas.MA != 0 || report1After.Species.TechDeltas.GV != 0 || report1After.Species.TechDeltas.LS != 0 || report1After.Species.TechDeltas.BI != 0 {
+		t.Fatalf("expected other Turn 1 tech deltas to be zero, got %+v", report1After.Species.TechDeltas)
+	}
 }
 
 func TestComputeLSNMatchesLegacyMockupExamples(t *testing.T) {
