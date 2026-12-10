@@ -53,7 +53,8 @@ fi
 echo "==> Uploading release artifacts to $DEPLOY_HOST:$REMOTE_STAGE"
 ssh "$DEPLOY_HOST" "mkdir -p '$REMOTE_STAGE/public'"
 scp "$TMP_DIR/app" "$DEPLOY_HOST:$REMOTE_STAGE/app"
-rsync -az --delete public/ "$DEPLOY_HOST:$REMOTE_STAGE/public/"
+# public/hot points Vite at the local dev server; shipping it breaks every page.
+rsync -az --delete --exclude hot public/ "$DEPLOY_HOST:$REMOTE_STAGE/public/"
 
 echo "==> Applying release on $DEPLOY_HOST"
 ssh "$DEPLOY_HOST" bash -s -- "$DEPLOY_DIR" "$DEPLOY_USER" "$DEPLOY_SERVICE" "$REMOTE_STAGE" <<'REMOTE_EOF'
