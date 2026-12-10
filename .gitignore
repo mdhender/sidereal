@@ -3,6 +3,7 @@
 /.amp/portals/*
 .env
 /.idea
+*-prompt.md
 *.swp
 /.vite
 /app
