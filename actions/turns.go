@@ -630,7 +630,7 @@ func applyTurnCorrectionsInMemory(
 }
 
 func runTurnZeroStage(ctx context.Context, game *models.Game, run *models.TurnRun, stage models.TurnStage) (string, error) {
-	if stage.Key != "housekeeping" {
+	if stage.Key != "reports" {
 		return fmt.Sprintf("Setup Turn 0: %s stage skipped before launch.", stage.Label), nil
 	}
 
@@ -661,7 +661,7 @@ func runTurnZeroStage(ctx context.Context, game *models.Game, run *models.TurnRu
 		return "", err
 	}
 
-	return fmt.Sprintf("Housekeeping complete: initial Turn 0 reports generated for %d assigned species. Ready for GM review and approval.", len(assigned)), nil
+	return fmt.Sprintf("Initial Turn 0 reports generated for %d assigned species. Ready for GM review and approval.", len(assigned)), nil
 }
 
 func runEngineTurnStage(ctx context.Context, game *models.Game, run *models.TurnRun, stage models.TurnStage, seed uint64) (string, error) {
@@ -793,20 +793,25 @@ func runEngineTurnStage(ctx context.Context, game *models.Game, run *models.Turn
 		if err != nil {
 			return "", fmt.Errorf("load world after finish: %w", err)
 		}
-		spIndex, err := loadSpeciesIndex(ctx, game.ID)
-		if err != nil {
-			return "", err
-		}
-
-		if err := storeWorldReports(ctx, game.ID, run.TurnNo, spIndex, after, after.Species); err != nil {
-			return "", err
-		}
-
 		totalEUs := 0
 		for _, sp := range after.Species {
 			totalEUs += sp.EconUnits
 		}
-		return fmt.Sprintf("Housekeeping complete: finish phase ran and turn reports stored for %d species on Turn %d (total treasury: %d EUs). Ready for GM review and approval.", len(after.Species), run.TurnNo, totalEUs), nil
+		return fmt.Sprintf("Housekeeping complete: finish phase ran for %d species on Turn %d (total treasury: %d EUs).", len(after.Species), run.TurnNo, totalEUs), nil
+
+	case "reports":
+		w, err := eng.LoadWorld(ctx)
+		if err != nil {
+			return "", fmt.Errorf("load world for turn reports: %w", err)
+		}
+		spIndex, err := loadSpeciesIndex(ctx, game.ID)
+		if err != nil {
+			return "", err
+		}
+		if err := storeWorldReports(ctx, game.ID, run.TurnNo, spIndex, w, w.Species); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Turn reports stored for %d species on Turn %d. Ready for GM review and approval.", len(w.Species), run.TurnNo), nil
 
 	default:
 		return "", fmt.Errorf("unknown turn stage %q", stage.Key)

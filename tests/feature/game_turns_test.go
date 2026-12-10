@@ -153,7 +153,7 @@ func TestTurnProcessingWorkflowFromTurnZeroToTurnOneAndTwo(t *testing.T) {
 		"is_active": true,
 	})
 
-	// Step through all 11 stages in exact order.
+	// Step through all 12 stages in exact order.
 	expectedStages := []string{
 		"corrections",
 		"default_orders",
@@ -166,6 +166,7 @@ func TestTurnProcessingWorkflowFromTurnZeroToTurnOneAndTwo(t *testing.T) {
 		"strike_locations",
 		"strikes",
 		"housekeeping",
+		"reports",
 	}
 	for i, stageKey := range expectedStages {
 		// Cannot approve & release before all stages complete.
@@ -182,7 +183,7 @@ func TestTurnProcessingWorkflowFromTurnZeroToTurnOneAndTwo(t *testing.T) {
 		})
 	}
 
-	// After Housekeeping, run is marked ready and advancing again is rejected.
+	// After the last stage, the run is marked ready and advancing again is rejected.
 	client.AssertDatabaseHas("turn_runs", db.Values{
 		"game_id": game.ID,
 		"turn_no": 0,

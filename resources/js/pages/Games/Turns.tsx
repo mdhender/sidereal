@@ -81,7 +81,7 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                     </div>
                     <Text className="mt-1">
                         Lock the current turn, step through the {workflow.total_stages} processing stages, review the
-                        Housekeeping reports, and approve &amp; release the next turn to players.
+                        turn reports, and approve &amp; release the next turn to players.
                     </Text>
                 </div>
 
@@ -141,8 +141,8 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                 )}
                                 {isLocked && workflow.can_approve_release && (
                                     <>
-                                        All {workflow.total_stages} stages have completed. Review the Housekeeping
-                                        results below, then approve &amp; release Turn {currentTurnNo + 1}.
+                                        All {workflow.total_stages} stages have completed. Review the turn reports
+                                        below, then approve &amp; release Turn {currentTurnNo + 1}.
                                     </>
                                 )}
                             </Text>
@@ -279,7 +279,7 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                 Review Complete — Approve &amp; Release Turn {currentTurnNo + 1}
                             </Subheading>
                             <Text className="mt-1 text-emerald-800 dark:text-emerald-200">
-                                Housekeeping has completed. Review the generated species reports below, then approve to
+                                Turn reports have been generated. Review the species reports below, then approve to
                                 advance the turn from {currentTurnNo} to {currentTurnNo + 1} and unlock players.
                             </Text>
                         </div>

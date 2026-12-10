@@ -77,7 +77,12 @@ var TurnStages = []TurnStage{
 	{
 		Key:         "housekeeping",
 		Label:       "Housekeeping",
-		Description: "Run end-of-turn finish and generate turn reports.",
+		Description: "Run the end-of-turn finish phase.",
+	},
+	{
+		Key:         "reports",
+		Label:       "Generate Turn Reports",
+		Description: "Render and store each species' turn report for GM review.",
 	},
 }
 
