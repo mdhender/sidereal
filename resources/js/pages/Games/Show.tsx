@@ -1,4 +1,7 @@
-import { Link } from '@inertiajs/react';
+import { Link, router } from '@inertiajs/react';
+import { useState } from 'react';
+import { Button } from '@/components/catalyst/button';
+import { Dialog, DialogActions, DialogDescription, DialogTitle } from '@/components/catalyst/dialog';
 import AppLayout from '../../layouts/AppLayout';
 import type { GalaxySummary, Game, PlayerTurnReportSummary, Species, TurnSummary } from '../../types';
 
@@ -71,6 +74,19 @@ export default function Show({
     playerSpecies,
     playerTurnReports,
 }: GamesShowProps) {
+    const [deleteOpen, setDeleteOpen] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+
+    const handleDelete = () => {
+        setDeleting(true);
+        router.delete(`/games/${game.id}`, {
+            onFinish: () => {
+                setDeleting(false);
+                setDeleteOpen(false);
+            },
+        });
+    };
+
     return (
         <AppLayout title={game.name}>
             <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
@@ -103,14 +119,13 @@ export default function Show({
                             >
                                 Edit Game
                             </Link>
-                            <Link
-                                href={`/games/${game.id}`}
-                                method="delete"
-                                as="button"
-                                className="rounded-md border border-red-200 bg-red-50 px-3.5 py-2 text-sm font-medium text-red-700 hover:bg-red-100"
+                            <button
+                                type="button"
+                                onClick={() => setDeleteOpen(true)}
+                                className="cursor-pointer rounded-md border border-red-200 bg-red-50 px-3.5 py-2 text-sm font-medium text-red-700 hover:bg-red-100"
                             >
                                 Delete
-                            </Link>
+                            </button>
                         </>
                     )}
                 </div>
@@ -274,6 +289,32 @@ export default function Show({
                         </tbody>
                     </table>
                 </div>
+            )}
+
+            {canManage && (
+                <Dialog
+                    open={deleteOpen}
+                    onClose={() => {
+                        if (!deleting) {
+                            setDeleteOpen(false);
+                        }
+                    }}
+                >
+                    <DialogTitle>Delete game?</DialogTitle>
+                    <DialogDescription>
+                        Are you sure you want to delete{' '}
+                        <span className="font-medium text-zinc-950 dark:text-white">{game.name}</span>? This permanently
+                        deletes the game along with its galaxy, species, and turn data. This action cannot be undone.
+                    </DialogDescription>
+                    <DialogActions>
+                        <Button plain onClick={() => setDeleteOpen(false)} disabled={deleting}>
+                            Cancel
+                        </Button>
+                        <Button color="red" onClick={handleDelete} disabled={deleting}>
+                            {deleting ? 'Deleting...' : 'Delete game'}
+                        </Button>
+                    </DialogActions>
+                </Dialog>
             )}
         </AppLayout>
     );
