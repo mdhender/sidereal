@@ -59,6 +59,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Patch("/games/{game}", games.Update).Name("games.update")
 		route.Delete("/games/{game}", games.Destroy).Name("games.destroy")
 
+		route.Get("/games/{game}/members", gameusers.Index).Name("games.users.index")
 		route.Post("/games/{game}/users", gameusers.Store).Name("games.users.store")
 		route.Patch("/games/{game}/users/{user}", gameusers.Update).Name("games.users.update")
 		route.Delete("/games/{game}/users/{user}", gameusers.Destroy).Name("games.users.destroy")

@@ -143,6 +143,16 @@ type TurnReport struct {
 	LegacyText  string                  `json:"legacy_text"`
 }
 
+type PlayerTurnReportSummary struct {
+	TurnNo             int        `json:"turn_no"`
+	ReleasedAt         *time.Time `json:"released_at"`
+	Population         int        `json:"population"`
+	ProductionCapacity int        `json:"production_capacity"`
+	NumShips           int        `json:"num_ships"`
+	FleetCost          int        `json:"fleet_cost"`
+	FleetPercentCost   int        `json:"fleet_percent_cost"`
+}
+
 type knowledgeSystemScanRow struct {
 	X          int `db:"x"`
 	Y          int `db:"y"`
@@ -377,6 +387,96 @@ func LoadTurnReport(ctx context.Context, game *models.Game, turn *models.Turn, s
 	report.LegacyText = formatLegacyTurnReport(&report)
 
 	return report, nil
+}
+
+func LoadPlayerTurnHistory(ctx context.Context, game *models.Game, species *models.Species) ([]PlayerTurnReportSummary, error) {
+	if species == nil || species.GameID != game.ID {
+		return []PlayerTurnReportSummary{}, nil
+	}
+
+	releasedTurns, err := model.Query[models.Turn]().
+		WhereEq("game_id", game.ID).
+		WhereNotNull("released_at").
+		OrderByDesc("turn_no").
+		Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load released turns: %w", err)
+	}
+	if len(releasedTurns) == 0 {
+		return []PlayerTurnReportSummary{}, nil
+	}
+
+	summaries := make([]PlayerTurnReportSummary, 0, len(releasedTurns))
+	for _, turn := range releasedTurns {
+		ws, err := db.Table("world_species").
+			WhereEq("game_id", game.ID).
+			WhereEq("species_id", species.ID).
+			WhereEq("turn_no", turn.TurnNo).
+			First[models.WorldSpecies](ctx)
+		if err != nil {
+			if db.IsNotFound(err) {
+				continue
+			}
+			return nil, fmt.Errorf("load world species for turn %d: %w", turn.TurnNo, err)
+		}
+		if ws.PN == 0 {
+			continue
+		}
+
+		techs, _, err := loadSpeciesTechLevelsAndDeltas(ctx, game.ID, species.ID, turn.TurnNo)
+		if err != nil {
+			return nil, err
+		}
+
+		poisonRows, err := db.Table("world_species_poison_gases").
+			WhereEq("game_id", game.ID).
+			WhereEq("species_id", species.ID).
+			WhereEq("turn_no", turn.TurnNo).
+			Get[models.WorldSpeciesPoisonGas](ctx)
+		if err != nil {
+			return nil, fmt.Errorf("load poison gases for turn %d: %w", turn.TurnNo, err)
+		}
+		poisonSet := make(map[int]bool, len(poisonRows))
+		for _, g := range poisonRows {
+			poisonSet[g.Gas] = true
+		}
+
+		homePlanet, err := db.Table("world_planets").
+			WhereEq("game_id", game.ID).
+			WhereEq("x", ws.X).
+			WhereEq("y", ws.Y).
+			WhereEq("z", ws.Z).
+			WhereEq("orbit", ws.PN).
+			WhereEq("turn_no", turn.TurnNo).
+			First[models.WorldPlanet](ctx)
+		if err != nil {
+			return nil, fmt.Errorf("load home planet for turn %d: %w", turn.TurnNo, err)
+		}
+
+		colonies, err := loadTurnReportColonies(ctx, game.ID, species.ID, turn.TurnNo, ws, techs, homePlanet, poisonSet)
+		if err != nil {
+			return nil, err
+		}
+
+		totalPop := 0
+		totalProdCap := 0
+		for _, c := range colonies {
+			totalPop += c.PopUnits
+			totalProdCap += c.ProductionCapacity
+		}
+
+		summaries = append(summaries, PlayerTurnReportSummary{
+			TurnNo:             turn.TurnNo,
+			ReleasedAt:         turn.ReleasedAt,
+			Population:         totalPop,
+			ProductionCapacity: totalProdCap,
+			NumShips:           ws.NumShips,
+			FleetCost:          ws.FleetCost,
+			FleetPercentCost:   ws.FleetPercentCost,
+		})
+	}
+
+	return summaries, nil
 }
 
 func ComputeLSN(

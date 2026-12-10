@@ -260,6 +260,26 @@ func TestTurnReportAuthorizationAndVisibility(t *testing.T) {
 	if report1After.Species.TechDeltas.MI != 0 || report1After.Species.TechDeltas.MA != 0 || report1After.Species.TechDeltas.GV != 0 || report1After.Species.TechDeltas.LS != 0 || report1After.Species.TechDeltas.BI != 0 {
 		t.Fatalf("expected other Turn 1 tech deltas to be zero, got %+v", report1After.Species.TechDeltas)
 	}
+
+	// Player turn history lists released turns with the most recent turn first.
+	history, err := actions.LoadPlayerTurnHistory(client.Context(), &game, &reloadedSp1)
+	if err != nil {
+		t.Fatalf("load player turn history: %v", err)
+	}
+	if len(history) != 2 {
+		t.Fatalf("expected 2 historical turn reports, got %d", len(history))
+	}
+	if history[0].TurnNo != 1 || history[1].TurnNo != 0 {
+		t.Fatalf("expected turns [1, 0], got [%d, %d]", history[0].TurnNo, history[1].TurnNo)
+	}
+	if history[0].Population != 1500 || history[0].ProductionCapacity != expectedCap || history[0].NumShips != 0 || history[0].FleetCost != 0 {
+		t.Fatalf("unexpected turn 1 history summary: %+v", history[0])
+	}
+
+	client.ActingAs(&player1).
+		Get(client.Route("games.show", "game", &game)).
+		AssertOK().
+		AssertInertia("Games/Show")
 }
 
 func TestComputeLSNMatchesLegacyMockupExamples(t *testing.T) {

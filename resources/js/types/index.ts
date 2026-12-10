@@ -394,6 +394,16 @@ export type TurnReport = {
     legacy_text: string;
 };
 
+export type PlayerTurnReportSummary = {
+    turn_no: number;
+    released_at: string | null;
+    population: number;
+    production_capacity: number;
+    num_ships: number;
+    fleet_cost: number;
+    fleet_percent_cost: number;
+};
+
 export type TurnSummary = {
     has_open_turn: boolean;
     current_turn_no: number;

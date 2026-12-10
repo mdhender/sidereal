@@ -56,12 +56,13 @@ func TestGameMasterCanCreateManageAndPopulateAGame(t *testing.T) {
 	})
 
 	// GM can add an existing player to the game.
+	membersPath := client.Route("games.users.index", "game", &game)
 	client.ActingAs(&gm).
 		Post(client.Route("games.users.store", "game", &game), url.Values{
 			"user_id": {fmt.Sprint(player.ID)},
 			"role":    {string(models.GameRolePlayer)},
 		}).
-		AssertRedirect(gamePath)
+		AssertRedirect(membersPath)
 
 	client.AssertDatabaseHas("game_users", db.Values{
 		"game_id": game.ID,
@@ -82,7 +83,7 @@ func TestGameMasterCanCreateManageAndPopulateAGame(t *testing.T) {
 	// GM can remove the player.
 	client.ActingAs(&gm).
 		Delete(client.Route("games.users.destroy", "game", &game, "user", &player)).
-		AssertRedirect(gamePath)
+		AssertRedirect(membersPath)
 
 	client.AssertDatabaseMissing("game_users", db.Values{
 		"game_id": game.ID,
@@ -141,10 +142,10 @@ func TestPlayerSeesGameMasterContactInfoButNotFellowPlayers(t *testing.T) {
 		}
 	}
 
-	showPath := client.Route("games.show", "game", &game)
+	membersPath := client.Route("games.users.index", "game", &game)
 
 	// Before species assignment: player1 sees GM's real name/email, but player2 is Unknown Species / Unknown Email.
-	res := client.ActingAs(&player1).Get(showPath).AssertOK().AssertInertia("Games/Show")
+	res := client.ActingAs(&player1).Get(membersPath).AssertOK().AssertInertia("Games/Members")
 	body := res.Body
 	if !strings.Contains(body, "Gamemaster Ada") || !strings.Contains(body, "ada-gm@example.com") {
 		t.Fatal("expected player to see GM name and email")
@@ -157,7 +158,7 @@ func TestPlayerSeesGameMasterContactInfoButNotFellowPlayers(t *testing.T) {
 	}
 
 	// GM still sees everyone's real name and email.
-	gmBody := client.ActingAs(&gm).Get(showPath).AssertOK().Body
+	gmBody := client.ActingAs(&gm).Get(membersPath).AssertOK().Body
 	if !strings.Contains(gmBody, "Player Two Secret") || !strings.Contains(gmBody, "p2-secret@example.com") {
 		t.Fatal("expected GM to see fellow player's real name and email")
 	}
@@ -212,7 +213,7 @@ func TestPlayerSeesGameMasterContactInfoButNotFellowPlayers(t *testing.T) {
 		AssertRedirect(client.Route("games.species.edit", "game", &game, "species", &sp))
 
 	// Now player1 sees player2's species name ("Vega Consortium") and still "Unknown Email" (no real name/email).
-	afterBody := client.ActingAs(&player1).Get(showPath).AssertOK().Body
+	afterBody := client.ActingAs(&player1).Get(membersPath).AssertOK().Body
 	if !strings.Contains(afterBody, "Vega Consortium") || !strings.Contains(afterBody, "Unknown Email") {
 		t.Fatal("expected player1 to see fellow player's species name and Unknown Email")
 	}
