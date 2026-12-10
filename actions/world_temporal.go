@@ -55,6 +55,7 @@ var storeTurnTables = []string{
 	"world_messages",
 	"world_transactions",
 	"world_locations",
+	"world_reports",
 	"knowledge_system_visits",
 	"knowledge_species_contacts",
 }

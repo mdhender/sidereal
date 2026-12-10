@@ -51,7 +51,8 @@ func createTurnRunsAndCorrectionsTables(ctx context.Context) error {
 		table.Integer("turn_no")
 		table.Integer("run_no")
 		table.ForeignID("species_id")
-		table.ForeignID("order_revision_id").Constrained().CascadeOnDelete()
+		table.ForeignID("order_revision_id").Nullable().Constrained().CascadeOnDelete()
+		table.Text("default_body").Nullable()
 		table.Timestamps()
 
 		table.Unique("game_id", "turn_no", "run_no", "species_id")

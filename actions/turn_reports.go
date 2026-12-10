@@ -4,12 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
+	"strconv"
 	"time"
 
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
+	"app/engine"
 	"app/models"
 )
 
@@ -140,6 +141,7 @@ type TurnReport struct {
 	Species     TurnReportSpeciesStatus `json:"species"`
 	SystemScans []TurnReportSystemScan  `json:"system_scans"`
 	Colonies    []TurnReportColony      `json:"colonies"`
+	EventLog    string                  `json:"event_log"`
 	LegacyText  string                  `json:"legacy_text"`
 }
 
@@ -332,9 +334,13 @@ func LoadTurnReport(ctx context.Context, game *models.Game, turn *models.Turn, s
 		return TurnReport{}, fmt.Errorf("load homeworld planet: %w", err)
 	}
 
-	scans, err := loadTurnReportSystemScans(ctx, game.ID, species.ID, turn.TurnNo, ws, homePlanet, poisonSet)
-	if err != nil {
-		return TurnReport{}, err
+	// Knowledge scan tables are only populated at Turn 0 setup; later turns do not rely on them...
+	scans := []TurnReportSystemScan{}
+	if turn.TurnNo == 0 {
+		scans, err = loadTurnReportSystemScans(ctx, game.ID, species.ID, turn.TurnNo, ws, homePlanet, poisonSet)
+		if err != nil {
+			return TurnReport{}, err
+		}
 	}
 
 	colonies, err := loadTurnReportColonies(ctx, game.ID, species.ID, turn.TurnNo, ws, techs, homePlanet, poisonSet)
@@ -342,9 +348,19 @@ func LoadTurnReport(ctx context.Context, game *models.Game, turn *models.Turn, s
 		return TurnReport{}, err
 	}
 
+	eventLog, err := loadSpeciesTurnEventLog(ctx, game.ID, species.ID, turn.TurnNo)
+	if err != nil {
+		return TurnReport{}, err
+	}
+
 	speciesNo := 0
 	if species.SpeciesNo != nil {
 		speciesNo = *species.SpeciesNo
+	}
+
+	storedBody, err := loadStoredWorldReport(ctx, game.ID, species.ID, speciesNo, turn.TurnNo)
+	if err != nil {
+		return TurnReport{}, err
 	}
 
 	report := TurnReport{
@@ -371,8 +387,9 @@ func LoadTurnReport(ctx context.Context, game *models.Game, turn *models.Turn, s
 		},
 		SystemScans: scans,
 		Colonies:    colonies,
+		EventLog:    eventLog,
+		LegacyText:  storedBody,
 	}
-	report.LegacyText = formatLegacyTurnReport(&report)
 
 	return report, nil
 }
@@ -489,11 +506,21 @@ func ComputeLSN(
 }
 
 func loadSpeciesTechLevelsAndDeltas(ctx context.Context, gameID, speciesID int64, turnNo int) (SpeciesTechLevels, SpeciesTechLevels, error) {
-	rows, err := selectAsOf[models.WorldSpeciesTech](ctx, tableWorldSpeciesTechs, gameID, turnNo, []asOfFilter{
-		{column: "species_id", value: speciesID},
-	})
+	filter := []asOfFilter{{column: "species_id", value: speciesID}}
+	rows, err := selectAsOf[models.WorldSpeciesTech](ctx, tableWorldSpeciesTechs, gameID, turnNo, filter)
 	if err != nil {
 		return SpeciesTechLevels{}, SpeciesTechLevels{}, fmt.Errorf("load species techs: %w", err)
+	}
+
+	prevLevels := make(map[int]int, 6)
+	if turnNo > 0 {
+		prevRows, err := selectAsOf[models.WorldSpeciesTech](ctx, tableWorldSpeciesTechs, gameID, turnNo-1, filter)
+		if err != nil {
+			return SpeciesTechLevels{}, SpeciesTechLevels{}, fmt.Errorf("load prior species techs: %w", err)
+		}
+		for _, prev := range prevRows {
+			prevLevels[prev.Tech] = prev.Level
+		}
 	}
 
 	var (
@@ -502,8 +529,12 @@ func loadSpeciesTechLevelsAndDeltas(ctx context.Context, gameID, speciesID int64
 	)
 	for _, row := range rows {
 		delta := 0
-		if row.TurnNo == turnNo {
-			delta = row.Level - row.InitLevel
+		if turnNo > 0 {
+			if prev, ok := prevLevels[row.Tech]; ok {
+				delta = row.Level - prev
+			} else if row.TurnNo == turnNo {
+				delta = row.Level - row.InitLevel
+			}
 		}
 		switch row.Tech {
 		case models.TechMI:
@@ -790,104 +821,48 @@ func loadTurnReportColonies(
 	return colonies, nil
 }
 
-func formatLegacyTurnReport(report *TurnReport) string {
-	var b strings.Builder
+func loadSpeciesTurnEventLog(ctx context.Context, gameID, speciesID int64, turnNo int) (string, error) {
+	row, err := db.Table("world_species_logs").
+		WhereEq("game_id", gameID).
+		WhereEq("species_id", speciesID).
+		WhereEq("turn_no", turnNo).
+		First[models.WorldSpeciesLog](ctx)
+	if err != nil {
+		if db.IsNotFound(err) {
+			return "", nil
+		}
+		return "", fmt.Errorf("load species event log: %w", err)
+	}
+	return row.Text, nil
+}
 
-	for _, scan := range report.SystemScans {
-		if scan.IsHomeSystem {
-			fmt.Fprintf(&b, "\nScan of home star system for SP %s:\n\n", report.Species.Name)
-		} else {
-			fmt.Fprintf(&b, "\nScan of star system for SP %s:\n\n", report.Species.Name)
-		}
-		fmt.Fprintf(&b, "Coordinates:\tx = %d\ty = %d\tz = %d\tstellar type = %3s   %d planets.\n\n",
-			scan.X, scan.Y, scan.Z, scan.StarCode, scan.NumPlanets)
-		b.WriteString("               Temp  Press Mining\n")
-		b.WriteString("  #  Dia  Grav Class Class  Diff  LSN  Atmosphere\n")
-		b.WriteString(" ---------------------------------------------------------------------\n")
-		for _, p := range scan.Planets {
-			atmo := "No atmosphere"
-			if len(p.Gases) > 0 {
-				parts := make([]string, 0, len(p.Gases))
-				for _, g := range p.Gases {
-					parts = append(parts, fmt.Sprintf("%s(%d%%)", g.Code, g.Percent))
-				}
-				atmo = strings.Join(parts, ",")
-			}
-			fmt.Fprintf(&b, "%3d  %3d  %4.2f  %2d    %2d    %4.2f  %3d  %s\n",
-				p.Orbit,
-				p.Diameter,
-				float64(p.Gravity)/100.0,
-				p.TemperatureClass,
-				p.PressureClass,
-				float64(p.MiningDifficulty)/100.0,
-				p.LSN,
-				atmo,
-			)
-		}
+func loadStoredWorldReport(ctx context.Context, gameID, speciesID int64, speciesNo int, turnNo int) (string, error) {
+	row, err := db.Table("world_reports").
+		WhereEq("game_id", gameID).
+		WhereEq("turn_no", turnNo).
+		WhereEq("species_id", speciesID).
+		First[models.WorldReport](ctx)
+	if err == nil {
+		return row.Body, nil
+	}
+	if !db.IsNotFound(err) {
+		return "", fmt.Errorf("load stored turn report: %w", err)
 	}
 
-	b.WriteString("\n\n\n\t\t\t SPECIES STATUS\n\n")
-	fmt.Fprintf(&b, "\t\t\tSTART OF TURN %d\n\n", report.TurnNo)
-	fmt.Fprintf(&b, "Species name: %s\n", report.Species.Name)
-	fmt.Fprintf(&b, "Government name: %s\n", report.Species.GovtName)
-	fmt.Fprintf(&b, "Government type: %s\n\n", report.Species.GovtType)
-	b.WriteString("Tech Levels:\n")
-	fmt.Fprintf(&b, "   Mining = %d\n", report.Species.Techs.MI)
-	fmt.Fprintf(&b, "   Manufacturing = %d\n", report.Species.Techs.MA)
-	fmt.Fprintf(&b, "   Military = %d\n", report.Species.Techs.ML)
-	fmt.Fprintf(&b, "   Gravitics = %d\n", report.Species.Techs.GV)
-	fmt.Fprintf(&b, "   Life Support = %d\n", report.Species.Techs.LS)
-	fmt.Fprintf(&b, "   Biology = %d\n\n", report.Species.Techs.BI)
-	fmt.Fprintf(&b, "Atmospheric Requirement: %d%%-%d%% %s\n",
-		report.Species.RequiredGasMin, report.Species.RequiredGasMax, report.Species.RequiredGasCode)
-	fmt.Fprintf(&b, "Neutral Gases: %s\n", strings.Join(report.Species.NeutralGases, ", "))
-	fmt.Fprintf(&b, "Poisonous Gases: %s\n\n", strings.Join(report.Species.PoisonGases, ", "))
-	fmt.Fprintf(&b, "Fleet maintenance cost = %d (%.2f%% of total production)\n\n",
-		report.Species.FleetCost, float64(report.Species.FleetPercentCost)/100.0)
-	fmt.Fprintf(&b, "Economic units = %d\n", report.Species.EconUnits)
-
-	for _, c := range report.Colonies {
-		b.WriteString("\n\n* * * * * * * * * * * * * * * * * * * * * * * * *\n\n\n")
-		if c.IsHomeworld {
-			fmt.Fprintf(&b, "HOME PLANET: PL %s\n", c.Name)
-		} else {
-			fmt.Fprintf(&b, "COLONY PLANET: PL %s\n", c.Name)
-		}
-		fmt.Fprintf(&b, "   Coordinates: x = %d, y = %d, z = %d, planet number %d\n\n", c.X, c.Y, c.Z, c.PN)
-		fmt.Fprintf(&b, "Available population units = %d\n\n", c.PopUnits)
-		fmt.Fprintf(&b, "Production penalty = %d%% (LSN = %d)\n\n", c.ProductionPenalty, c.LSN)
-		fmt.Fprintf(&b, "Economic efficiency = %d%%\n\n", c.EconEfficiency)
-		fmt.Fprintf(&b, "Mining base = %.1f (MI = %d, MD = %.2f)\n",
-			float64(c.MIBase)/10.0, c.MITech, float64(c.MiningDifficulty)/100.0)
-		fmt.Fprintf(&b, "   %d raw material units will be produced this turn.\n", c.RawMaterialUnits)
-		fmt.Fprintf(&b, "Manufacturing base = %.1f (MA = %d)\n", float64(c.MABase)/10.0, c.MATech)
-		fmt.Fprintf(&b, "   Production capacity this turn will be %d.\n\n", c.ProductionCapacity)
-		fmt.Fprintf(&b, "Total available for spending this turn = %d - %d = %d\n\n",
-			min(c.RawMaterialUnits, c.ProductionCapacity), c.FleetMaintenanceCost, c.AvailableToSpend)
-		fmt.Fprintf(&b, "Shipyard capacity = %d\n", c.Shipyards)
+	store := NewWorldStore(gameID, turnNo)
+	w, err := store.LoadWorld(ctx, strconv.FormatInt(gameID, 10))
+	if err != nil {
+		return "", fmt.Errorf("render fallback turn report: %w", err)
 	}
-
-	b.WriteString("\n\n* * * * * * * * * * * * * * * * * * * * * * * * *\n\n\n")
-	b.WriteString("* * * * * * * * * * * * * * * * * * * * * * * * *\n\n\n")
-	b.WriteString("ORDER SECTION. Remove these two lines and everything above\n")
-	b.WriteString("  them, and submit only the orders below.\n\n")
-	b.WriteString("START COMBAT\n; Place combat orders here.\n\nEND\n\n")
-	b.WriteString("START PRE-DEPARTURE\n; Place pre-departure orders here.\n\nEND\n\n")
-	b.WriteString("START JUMPS\n; Place jump orders here.\n\nEND\n\n")
-	b.WriteString("START PRODUCTION\n\n")
-	fmt.Fprintf(&b, ";   Economic units at start of turn = %d\n", report.Species.EconUnits)
-	for _, c := range report.Colonies {
-		fmt.Fprintf(&b, "\n    PRODUCTION PL %s\n", c.Name)
-		fmt.Fprintf(&b, "    ; Place production orders here for planet %s (sector %d %d %d #%d).\n",
-			c.Name, c.X, c.Y, c.Z, c.PN)
-		fmt.Fprintf(&b, "    ;  Avail pop = %d, shipyards = %d, to spend = %d (max = no limit).\n",
-			c.PopUnits, c.Shipyards, c.AvailableToSpend)
+	sp := w.SpeciesByNumber(speciesNo)
+	if sp == nil {
+		return "", ErrSpeciesNotFound
 	}
-	b.WriteString("\nEND\n\n")
-	b.WriteString("START POST-ARRIVAL\n; Place post-arrival orders here.\n\nEND\n\n")
-	b.WriteString("START STRIKES\n; Place strike orders here.\n\nEND\n")
-
-	return b.String()
+	if turnNo == 0 && len(sp.Log) == 0 && sp.PN > 0 {
+		sp.Logf("\nScan of home star system for SP %s:\n\n", sp.Name)
+		sp.Log = append(sp.Log, engine.ScanReport(w, sp, sp.X, sp.Y, sp.Z)...)
+	}
+	return string(engine.RenderReport(w, sp, engine.ReportOptions{TestMode: true})), nil
 }
 
 func formatGasCode(gas int) string {

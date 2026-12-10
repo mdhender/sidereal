@@ -79,8 +79,8 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                         )}
                     </div>
                     <Text className="mt-1">
-                        Lock the current turn, step through the 7 processing stages, review the Housekeeping reports,
-                        and approve &amp; release the next turn to players.
+                        Lock the current turn, step through the {workflow.total_stages} processing stages, review the
+                        Housekeeping reports, and approve &amp; release the next turn to players.
                     </Text>
                 </div>
 
@@ -124,8 +124,8 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                 )}
                                 {!isLocked && currentTurnNo > 0 && (
                                     <>
-                                        Locking Turn {currentTurnNo} freezes player orders and begins the 7-stage turn
-                                        processing sequence.
+                                        Locking Turn {currentTurnNo} freezes player orders and begins the{' '}
+                                        {workflow.total_stages}-stage turn processing sequence.
                                     </>
                                 )}
                                 {isLocked && workflow.can_advance && workflow.next_stage && (
@@ -211,9 +211,9 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                             {workflow.stages.map((stage) => (
                                 <li
                                     key={stage.key}
-                                    className="flex flex-wrap items-start justify-between gap-4 px-4 py-3.5"
+                                    className="flex flex-wrap items-start justify-between gap-4 px-4 py-3.5 sm:flex-nowrap"
                                 >
-                                    <div className="flex items-start gap-3">
+                                    <div className="flex min-w-0 flex-1 items-start gap-3">
                                         <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-zinc-300 text-xs font-semibold text-zinc-700 dark:border-zinc-700 dark:text-zinc-300">
                                             {stage.status === 'completed' ? (
                                                 <CheckCircleIcon className="size-4 text-emerald-600" />
@@ -223,7 +223,7 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                                 stage.seq
                                             )}
                                         </span>
-                                        <div>
+                                        <div className="min-w-0 flex-1">
                                             <div className="flex items-center gap-2">
                                                 <span className="text-sm font-medium text-zinc-900 dark:text-white">
                                                     {stage.seq}. {stage.label}
@@ -236,7 +236,7 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                                 {stage.description}
                                             </p>
                                             {stage.step?.output && (
-                                                <p className="mt-1.5 rounded bg-zinc-50 px-2.5 py-1.5 font-mono text-xs text-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300">
+                                                <p className="mt-1.5 whitespace-pre-wrap rounded bg-zinc-50 px-2.5 py-1.5 font-mono text-xs text-zinc-700 dark:bg-zinc-800/60 dark:text-zinc-300">
                                                     {stage.step.output}
                                                 </p>
                                             )}
@@ -244,7 +244,7 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                     </div>
 
                                     {stage.step?.ended_at && (
-                                        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+                                        <span className="shrink-0 text-xs text-zinc-500 dark:text-zinc-400">
                                             {formatTimestamp(stage.step.ended_at)}
                                         </span>
                                     )}

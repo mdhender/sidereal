@@ -391,6 +391,7 @@ export type TurnReport = {
     species: TurnReportSpeciesStatus;
     system_scans: TurnReportSystemScan[];
     colonies: TurnReportColony[];
+    event_log: string;
     legacy_text: string;
 };
 

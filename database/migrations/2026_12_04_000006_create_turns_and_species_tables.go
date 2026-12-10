@@ -12,6 +12,7 @@ func createTurnsAndSpeciesTables(ctx context.Context) error {
 		table.ID()
 		table.ForeignID("game_id").Constrained().CascadeOnDelete()
 		table.Integer("turn_no")
+		table.String("seed").Nullable()
 		table.Timestamp("order_deadline_at").Nullable()
 		table.Timestamp("released_at").Nullable()
 		table.Timestamps()

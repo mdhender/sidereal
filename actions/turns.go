@@ -4,15 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/model"
 
+	"app/engine"
+	enginemodel "app/engine/model"
 	"app/models"
 )
 
-const turnEngineVersion = "0.1.0-noop"
+const turnEngineVersion = "0.1.0-fh"
+
+const defaultOrdersNote = "\nNo orders were submitted for this turn; default orders were generated.\n"
 
 var (
 	ErrTurnNotReady       = errors.New("commit the galaxy before locking a turn")
@@ -21,7 +27,20 @@ var (
 	ErrNoActiveTurnRun    = errors.New("lock the current turn before running turn stages")
 	ErrAllStagesCompleted = errors.New("all turn stages have already been completed")
 	ErrStagesIncomplete   = errors.New("complete all turn stages before approving and releasing")
+	ErrInvalidTurnSeed    = errors.New("turn seed must be a positive 64-bit unsigned integer")
 )
+
+func ParseTurnSeed(raw string) (uint64, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, fmt.Errorf("%w: empty seed", ErrInvalidTurnSeed)
+	}
+	v, err := strconv.ParseUint(s, 10, 64)
+	if err != nil || v == 0 {
+		return 0, fmt.Errorf("%w: %q", ErrInvalidTurnSeed, raw)
+	}
+	return v, nil
+}
 
 type TurnStageView struct {
 	Seq         int                 `json:"seq"`
@@ -263,9 +282,24 @@ func LockCurrentTurn(ctx context.Context, game *models.Game, actorID int64) (mod
 			nextRunNo = latestRun.RunNo + 1
 		}
 
-		seed := RandomGalaxySeed()
-		if game.Seed != nil && *game.Seed != "" {
-			seed = *game.Seed
+		seed := ""
+		if openTurn.Seed != nil && strings.TrimSpace(*openTurn.Seed) != "" {
+			seed = strings.TrimSpace(*openTurn.Seed)
+		} else {
+			seed = RandomGalaxySeed()
+			openTurn.Seed = &seed
+			if err := model.Save(ctx, &openTurn); err != nil {
+				return models.TurnRun{}, fmt.Errorf("save turn seed: %w", err)
+			}
+		}
+		if _, err := ParseTurnSeed(seed); err != nil {
+			return models.TurnRun{}, err
+		}
+
+		if openTurn.TurnNo > 0 {
+			if err := DiscardTurn(ctx, game.ID, openTurn.TurnNo); err != nil {
+				return models.TurnRun{}, fmt.Errorf("discard prior candidate rows: %w", err)
+			}
 		}
 
 		now := date.Now(ctx)
@@ -282,6 +316,12 @@ func LockCurrentTurn(ctx context.Context, game *models.Game, actorID int64) (mod
 		}
 		if err := model.Create(ctx, &run); err != nil {
 			return models.TurnRun{}, fmt.Errorf("create turn run: %w", err)
+		}
+
+		if openTurn.TurnNo > 0 {
+			if err := recordTurnRunOrders(ctx, &run); err != nil {
+				return models.TurnRun{}, err
+			}
 		}
 
 		return run, nil
@@ -309,6 +349,12 @@ func UnlockCurrentTurn(ctx context.Context, game *models.Game) error {
 			return fmt.Errorf("unlock turn run: %w", err)
 		}
 
+		if openTurn.TurnNo > 0 {
+			if err := DiscardTurn(ctx, game.ID, openTurn.TurnNo); err != nil {
+				return fmt.Errorf("discard cancelled candidate rows: %w", err)
+			}
+		}
+
 		return nil
 	})
 }
@@ -325,6 +371,11 @@ func AdvanceTurnStage(ctx context.Context, game *models.Game) (models.TurnRunSte
 			return models.TurnRunStep{}, err
 		}
 
+		seed, err := ParseTurnSeed(run.Seed)
+		if err != nil {
+			return models.TurnRunStep{}, err
+		}
+
 		steps, err := loadTurnRunSteps(ctx, &run)
 		if err != nil {
 			return models.TurnRunStep{}, err
@@ -336,16 +387,19 @@ func AdvanceTurnStage(ctx context.Context, game *models.Game) (models.TurnRunSte
 		}
 
 		stage := models.TurnStages[nextIndex]
-		output := noOpStageOutput(stage, run.TurnNo)
-		if stage.Key == "housekeeping" {
-			links, err := ListReportableSpecies(ctx, game.ID, run.TurnNo)
-			if err != nil {
-				return models.TurnRunStep{}, err
-			}
-			output = fmt.Sprintf("Housekeeping complete: turn reports ready for %d assigned species on Turn %d. Ready for GM review and approval.", len(links), run.TurnNo)
+		startedAt := date.Now(ctx)
+
+		var output string
+		if run.TurnNo == 0 {
+			output, err = runTurnZeroStage(ctx, game, &run, stage)
+		} else {
+			output, err = runEngineTurnStage(ctx, game, &run, stage, seed)
+		}
+		if err != nil {
+			return models.TurnRunStep{}, err
 		}
 
-		now := date.Now(ctx)
+		endedAt := date.Now(ctx)
 		step := models.TurnRunStep{
 			GameID:    run.GameID,
 			TurnNo:    run.TurnNo,
@@ -353,8 +407,8 @@ func AdvanceTurnStage(ctx context.Context, game *models.Game) (models.TurnRunSte
 			Seq:       nextIndex + 1,
 			Name:      stage.Key,
 			Output:    output,
-			StartedAt: now,
-			EndedAt:   &now,
+			StartedAt: startedAt,
+			EndedAt:   &endedAt,
 		}
 		if err := model.Create(ctx, &step); err != nil {
 			return models.TurnRunStep{}, fmt.Errorf("record turn stage %s: %w", stage.Key, err)
@@ -469,10 +523,360 @@ func loadTurnRunSteps(ctx context.Context, run *models.TurnRun) ([]models.TurnRu
 	return steps, nil
 }
 
-func noOpStageOutput(stage models.TurnStage, turnNo int) string {
-	if stage.Key == "housekeeping" {
-		return fmt.Sprintf("No-op: Turn %d reports placeholder generated. Ready for GM review and approval.", turnNo)
+func recordTurnRunOrders(ctx context.Context, run *models.TurnRun) error {
+	store := NewWorldStore(run.GameID, run.TurnNo)
+	gameIDStr := strconv.FormatInt(run.GameID, 10)
+	scratch, err := store.LoadWorld(ctx, gameIDStr)
+	if err != nil {
+		return fmt.Errorf("load world for turn run orders: %w", err)
 	}
 
-	return fmt.Sprintf("No-op: %s stage completed for Turn %d.", stage.Label, turnNo)
+	spIndex, err := loadSpeciesIndex(ctx, run.GameID)
+	if err != nil {
+		return err
+	}
+
+	// Apply active corrections on the scratch copy so default orders see corrected state...
+	if _, err := applyTurnCorrectionsInMemory(ctx, run.GameID, run.TurnNo, spIndex, scratch); err != nil {
+		return err
+	}
+
+	for _, sp := range scratch.Species {
+		speciesID, ok := spIndex.idByNo[sp.ID]
+		if !ok {
+			continue
+		}
+
+		latestRev, err := model.Query[models.OrderRevision]().
+			WhereEq("game_id", run.GameID).
+			WhereEq("turn_no", run.TurnNo).
+			WhereEq("species_id", speciesID).
+			WhereNotNull("submitted_at").
+			OrderByDesc("revision_no").
+			First(ctx)
+		if err != nil && !db.IsNotFound(err) {
+			return fmt.Errorf("load latest order revision for species %d: %w", sp.ID, err)
+		}
+
+		runOrder := models.TurnRunOrder{
+			GameID:    run.GameID,
+			TurnNo:    run.TurnNo,
+			RunNo:     run.RunNo,
+			SpeciesID: speciesID,
+		}
+		if err == nil && latestRev.WithdrawnAt == nil {
+			revID := latestRev.ID
+			runOrder.OrderRevisionID = &revID
+		} else {
+			body := string(engine.DefaultOrders(scratch, sp))
+			runOrder.DefaultBody = &body
+		}
+
+		if err := model.Create(ctx, &runOrder); err != nil {
+			return fmt.Errorf("record turn run orders for species %d: %w", sp.ID, err)
+		}
+	}
+
+	return nil
+}
+
+func applyTurnCorrectionsInMemory(
+	ctx context.Context,
+	gameID int64,
+	turnNo int,
+	spIndex speciesIndex,
+	w *enginemodel.World,
+) ([]string, error) {
+	corrections, err := model.Query[models.TurnCorrection]().
+		WhereEq("game_id", gameID).
+		WhereEq("turn_no", turnNo).
+		WhereEq("is_active", true).
+		OrderBy("id").
+		Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load active turn corrections: %w", err)
+	}
+
+	var applied []string
+	for _, corr := range corrections {
+		spNo, ok := spIndex.noByID[corr.SpeciesID]
+		if !ok {
+			return nil, fmt.Errorf("turn correction %d references species %d without species_no", corr.ID, corr.SpeciesID)
+		}
+		changes, err := engine.UpdateSpecies(w, []string{strconv.Itoa(spNo), corr.Field, corr.Value})
+		if err != nil {
+			return nil, fmt.Errorf("apply turn correction %d for species %d (%s=%s): %w", corr.ID, spNo, corr.Field, corr.Value, err)
+		}
+		spName := ""
+		if sp := w.SpeciesByNumber(spNo); sp != nil {
+			spName = sp.Name
+		}
+		for _, ch := range changes {
+			applied = append(applied, fmt.Sprintf("SP #%d (%s): %s", spNo, spName, ch))
+		}
+	}
+
+	return applied, nil
+}
+
+func runTurnZeroStage(ctx context.Context, game *models.Game, run *models.TurnRun, stage models.TurnStage) (string, error) {
+	if stage.Key != "housekeeping" {
+		return fmt.Sprintf("Setup Turn 0: %s stage skipped before launch.", stage.Label), nil
+	}
+
+	store := NewWorldStore(game.ID, 0)
+	w, err := store.LoadWorld(ctx, strconv.FormatInt(game.ID, 10))
+	if err != nil {
+		return "", fmt.Errorf("load turn 0 world for reports: %w", err)
+	}
+
+	spIndex, err := loadSpeciesIndex(ctx, game.ID)
+	if err != nil {
+		return "", err
+	}
+
+	var assigned []*enginemodel.Species
+	for _, sp := range w.Species {
+		if sp.PN == 0 {
+			continue
+		}
+		if len(sp.Log) == 0 {
+			sp.Logf("\nScan of home star system for SP %s:\n\n", sp.Name)
+			sp.Log = append(sp.Log, engine.ScanReport(w, sp, sp.X, sp.Y, sp.Z)...)
+		}
+		assigned = append(assigned, sp)
+	}
+
+	if err := storeWorldReports(ctx, game.ID, 0, spIndex, w, assigned); err != nil {
+		return "", err
+	}
+
+	return fmt.Sprintf("Housekeeping complete: initial Turn 0 reports generated for %d assigned species. Ready for GM review and approval.", len(assigned)), nil
+}
+
+func runEngineTurnStage(ctx context.Context, game *models.Game, run *models.TurnRun, stage models.TurnStage, seed uint64) (string, error) {
+	store := NewWorldStore(game.ID, run.TurnNo)
+	gameIDStr := strconv.FormatInt(game.ID, 10)
+	eng := engine.New(store, gameIDStr).WithSeed(seed)
+
+	switch stage.Key {
+	case "locations":
+		w, err := eng.LoadWorld(ctx)
+		if err != nil {
+			return "", fmt.Errorf("load world before locations: %w", err)
+		}
+		spIndex, err := loadSpeciesIndex(ctx, game.ID)
+		if err != nil {
+			return "", err
+		}
+
+		applied, err := applyTurnCorrectionsInMemory(ctx, game.ID, run.TurnNo, spIndex, w)
+		if err != nil {
+			return "", err
+		}
+
+		defaultCount, err := appendDefaultOrderNotes(ctx, run, spIndex, w)
+		if err != nil {
+			return "", err
+		}
+
+		if len(applied) > 0 || defaultCount > 0 {
+			if err := eng.IngestWorld(ctx, w); err != nil {
+				return "", fmt.Errorf("persist pre-locations updates: %w", err)
+			}
+		}
+
+		if err := eng.RunPhase(ctx, engine.PhaseLocations, nil); err != nil {
+			return "", err
+		}
+
+		after, err := eng.LoadWorld(ctx)
+		if err != nil {
+			return "", fmt.Errorf("load world after locations: %w", err)
+		}
+
+		var lines []string
+		if len(applied) > 0 {
+			lines = append(lines, "Corrections applied:")
+			for _, line := range applied {
+				lines = append(lines, "  "+line)
+			}
+		}
+		if defaultCount > 0 {
+			lines = append(lines, fmt.Sprintf("Default orders generated for %d species.", defaultCount))
+		}
+		lines = append(lines, fmt.Sprintf("Locations phase completed: %d systems updated, %d active locations.", len(after.Systems), len(after.Locations)))
+		return strings.Join(lines, "\n"), nil
+
+	case "strike_locations":
+		if err := eng.RunPhase(ctx, engine.PhaseStrikeLocs, nil); err != nil {
+			return "", err
+		}
+		after, err := eng.LoadWorld(ctx)
+		if err != nil {
+			return "", fmt.Errorf("load world after strike-locations: %w", err)
+		}
+		return fmt.Sprintf("Strike Locations phase completed: %d active locations.", len(after.Locations)), nil
+
+	case "combat", "pre_departure", "jumps", "production", "post_arrival", "strikes":
+		orders, formatted, err := LoadTurnRunOrders(ctx, run)
+		if err != nil {
+			return "", err
+		}
+
+		before, err := eng.LoadWorld(ctx)
+		if err != nil {
+			return "", fmt.Errorf("load world before %s: %w", stage.Key, err)
+		}
+		beforeLogLens := make(map[int]int, len(before.Species))
+		for _, sp := range before.Species {
+			beforeLogLens[sp.ID] = len(sp.Log)
+		}
+
+		phaseName := enginePhaseForStage(stage.Key)
+		if err := eng.RunPhase(ctx, phaseName, orders); err != nil {
+			return "", err
+		}
+
+		after, err := eng.LoadWorld(ctx)
+		if err != nil {
+			return "", fmt.Errorf("load world after %s: %w", stage.Key, err)
+		}
+
+		rejectedCount := 0
+		for _, sp := range after.Species {
+			start := beforeLogLens[sp.ID]
+			if start > len(sp.Log) {
+				start = 0
+			}
+			delta := string(sp.Log[start:])
+			if f, ok := formatted[sp.ID]; ok {
+				rejectedCount += len(ParsePhaseRejectedOrders(stage.Key, delta, f))
+			} else {
+				rejectedCount += strings.Count(delta, "!!! Order ignored:")
+			}
+		}
+
+		if rejectedCount > 0 {
+			return fmt.Sprintf("%s phase completed for %d species (%d rejected orders).", stage.Label, len(after.Species), rejectedCount), nil
+		}
+		return fmt.Sprintf("%s phase completed for %d species.", stage.Label, len(after.Species)), nil
+
+	case "housekeeping":
+		if err := eng.RunPhase(ctx, engine.PhaseFinish, nil); err != nil {
+			return "", err
+		}
+
+		after, err := eng.LoadWorld(ctx)
+		if err != nil {
+			return "", fmt.Errorf("load world after finish: %w", err)
+		}
+		spIndex, err := loadSpeciesIndex(ctx, game.ID)
+		if err != nil {
+			return "", err
+		}
+
+		if err := storeWorldReports(ctx, game.ID, run.TurnNo, spIndex, after, after.Species); err != nil {
+			return "", err
+		}
+
+		totalEUs := 0
+		for _, sp := range after.Species {
+			totalEUs += sp.EconUnits
+		}
+		return fmt.Sprintf("Housekeeping complete: finish phase ran and turn reports stored for %d species on Turn %d (total treasury: %d EUs). Ready for GM review and approval.", len(after.Species), run.TurnNo, totalEUs), nil
+
+	default:
+		return "", fmt.Errorf("unknown turn stage %q", stage.Key)
+	}
+}
+
+func appendDefaultOrderNotes(ctx context.Context, run *models.TurnRun, spIndex speciesIndex, w *enginemodel.World) (int, error) {
+	runOrders, err := model.Query[models.TurnRunOrder]().
+		WhereEq("game_id", run.GameID).
+		WhereEq("turn_no", run.TurnNo).
+		WhereEq("run_no", run.RunNo).
+		WhereNull("order_revision_id").
+		Get(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("load default turn run orders: %w", err)
+	}
+
+	count := 0
+	for _, row := range runOrders {
+		if row.DefaultBody == nil {
+			continue
+		}
+		spNo, ok := spIndex.noByID[row.SpeciesID]
+		if !ok {
+			continue
+		}
+		if sp := w.SpeciesByNumber(spNo); sp != nil {
+			sp.Log = append(sp.Log, defaultOrdersNote...)
+			count++
+		}
+	}
+	return count, nil
+}
+
+func storeWorldReports(
+	ctx context.Context,
+	gameID int64,
+	turnNo int,
+	spIndex speciesIndex,
+	w *enginemodel.World,
+	speciesList []*enginemodel.Species,
+) error {
+	if _, err := db.Table("world_reports").
+		WhereEq("game_id", gameID).
+		WhereEq("turn_no", turnNo).
+		Delete(ctx); err != nil {
+		return fmt.Errorf("clear world reports for turn %d: %w", turnNo, err)
+	}
+
+	rows := make([]db.Values, 0, len(speciesList))
+	opts := engine.ReportOptions{TestMode: true}
+	for _, sp := range speciesList {
+		speciesID, ok := spIndex.idByNo[sp.ID]
+		if !ok {
+			continue
+		}
+		body := string(engine.RenderReport(w, sp, opts))
+		rows = append(rows, db.Values{
+			"game_id":    gameID,
+			"turn_no":    turnNo,
+			"species_id": speciesID,
+			"body":       body,
+		})
+	}
+
+	if err := insertChunks(ctx, "world_reports", rows); err != nil {
+		return fmt.Errorf("insert world reports for turn %d: %w", turnNo, err)
+	}
+	return nil
+}
+
+func enginePhaseForStage(stageKey string) string {
+	switch stageKey {
+	case "locations":
+		return engine.PhaseLocations
+	case "combat":
+		return engine.PhaseCombat
+	case "pre_departure":
+		return engine.PhasePreDeparture
+	case "jumps":
+		return engine.PhaseJump
+	case "production":
+		return engine.PhaseProduction
+	case "post_arrival":
+		return engine.PhasePostArrival
+	case "strike_locations":
+		return engine.PhaseStrikeLocs
+	case "strikes":
+		return engine.PhaseStrike
+	case "housekeeping":
+		return engine.PhaseFinish
+	default:
+		return ""
+	}
 }

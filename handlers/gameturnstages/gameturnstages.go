@@ -30,6 +30,8 @@ func Store(r *web.Request) *web.Response {
 			return web.Invalid("turn", "Lock the current turn before running turn stages.")
 		case errors.Is(err, actions.ErrAllStagesCompleted):
 			return web.Invalid("turn", "All turn stages have already been completed.")
+		case errors.Is(err, actions.ErrInvalidTurnSeed):
+			return web.Invalid("turn", "The active turn run has an invalid random seed.")
 		default:
 			return web.Fail(err)
 		}

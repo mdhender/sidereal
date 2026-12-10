@@ -29,7 +29,7 @@ func Store(r *web.Request) *web.Response {
 		case errors.Is(err, actions.ErrNoOpenTurn), errors.Is(err, actions.ErrNoActiveTurnRun):
 			return web.Invalid("turn", "Lock and process the current turn before approving and releasing.")
 		case errors.Is(err, actions.ErrStagesIncomplete):
-			return web.Invalid("turn", "Complete all 7 stages before approving and releasing the next turn.")
+			return web.Invalid("turn", fmt.Sprintf("Complete all %d stages before approving and releasing the next turn.", len(models.TurnStages)))
 		default:
 			return web.Fail(err)
 		}

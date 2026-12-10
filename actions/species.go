@@ -720,7 +720,7 @@ func AcceptSpeciesAssignment(ctx context.Context, game *models.Game, species *mo
 			"y":              params.Y,
 			"z":              params.Z,
 			"pn":             computed.HomeOrbit,
-			"status":         1,
+			"status":         enginemodel.HomePlanet | enginemodel.Populated,
 			"hiding":         0,
 			"hidden":         0,
 			"siege_eff":      0,

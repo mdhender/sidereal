@@ -141,6 +141,17 @@ export default function TurnReportPage({ game, report, canManage, speciesLinks }
                 </div>
             ) : (
                 <div className="mt-6 space-y-6">
+                    {report.event_log.trim().length > 0 && (
+                        <section className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
+                            <Subheading>Turn Event Log</Subheading>
+                            <div className="mt-3 overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-50 p-4 dark:border-zinc-800 dark:bg-zinc-950">
+                                <pre className="whitespace-pre-wrap font-mono text-xs/5 text-zinc-800 dark:text-zinc-200">
+                                    {report.event_log.trim()}
+                                </pre>
+                            </div>
+                        </section>
+                    )}
+
                     <section className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                             <Subheading>Species Status · Start of Turn {report.turn_no}</Subheading>

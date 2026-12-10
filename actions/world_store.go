@@ -420,6 +420,10 @@ func loadWorldSpecies(ctx context.Context, gameID int64, turnNo int, spIndex spe
 		w.Species = make([]*enginemodel.Species, 0, len(wsRows))
 	}
 	for _, row := range wsRows {
+		// Unassigned species slots keep pn = 0 from turn 0 setup; exclude them once turns run...
+		if turnNo > 0 && row.PN == 0 {
+			continue
+		}
 		spNo, ok := spIndex.noByID[row.SpeciesID]
 		if !ok {
 			return nil, fmt.Errorf("world store: world_species row references species_id %d without species_no", row.SpeciesID)

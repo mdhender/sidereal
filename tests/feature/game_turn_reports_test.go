@@ -110,7 +110,7 @@ func TestTurnReportAuthorizationAndVisibility(t *testing.T) {
 	client.ActingAs(&player2).Get(reportPath1).AssertNotFound()
 	client.ActingAs(&otherGM).Get(reportPath1).AssertNotFound()
 
-	// Lock Turn 0 and run all 7 stages through Housekeeping.
+	// Lock Turn 0 and run all 9 stages through Housekeeping.
 	turnsPath := client.Route("games.turns.show", "game", &game)
 	client.ActingAs(&gm).Post(client.Route("games.turns.lock.store", "game", &game), nil).AssertRedirect(turnsPath)
 	for range models.TurnStages {
@@ -176,11 +176,13 @@ func TestTurnReportAuthorizationAndVisibility(t *testing.T) {
 		"START OF TURN 0",
 		"Species name: Alderaan",
 		"HOME PLANET: PL Optimus",
-		"PRODUCTION PL Optimus",
 	} {
 		if !strings.Contains(report.LegacyText, expected) {
 			t.Errorf("expected legacy report to contain %q", expected)
 		}
+	}
+	if strings.Contains(report.LegacyText, "ORDER SECTION.") {
+		t.Errorf("expected stored report to omit legacy order template")
 	}
 
 	// Approve & Release Turn 1 -> player 1 can now view their own Turn 0 report; player 2 still cannot.
@@ -194,7 +196,7 @@ func TestTurnReportAuthorizationAndVisibility(t *testing.T) {
 	client.ActingAs(&player2).Get(reportPath1).AssertNotFound()
 	client.ActingAs(&gm).Get(reportPath1).AssertOK()
 
-	// Process Turn 1 through all 7 stages and verify world state carried forward for Turn 1 reports.
+	// Process Turn 1 through all 9 stages and verify world state carried forward for Turn 1 reports.
 	client.ActingAs(&gm).Post(client.Route("games.turns.lock.store", "game", &game), nil).AssertRedirect(turnsPath)
 	for range models.TurnStages {
 		client.ActingAs(&gm).Post(client.Route("games.turns.stages.store", "game", &game), nil).AssertRedirect(turnsPath)

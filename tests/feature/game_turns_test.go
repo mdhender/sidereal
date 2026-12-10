@@ -153,18 +153,20 @@ func TestTurnProcessingWorkflowFromTurnZeroToTurnOneAndTwo(t *testing.T) {
 		"is_active": true,
 	})
 
-	// Step through all 7 stages in exact order.
+	// Step through all 9 stages in exact order.
 	expectedStages := []string{
+		"locations",
 		"combat",
 		"pre_departure",
 		"jumps",
 		"production",
 		"post_arrival",
+		"strike_locations",
 		"strikes",
 		"housekeeping",
 	}
 	for i, stageKey := range expectedStages {
-		// Cannot approve & release before all 7 stages complete.
+		// Cannot approve & release before all 9 stages complete.
 		client.ActingAs(&gm).Post(releasePath, nil).AssertInvalid("turn")
 
 		client.ActingAs(&gm).Post(stagesPath, nil).AssertRedirect(turnsPath)

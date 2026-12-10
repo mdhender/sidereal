@@ -146,6 +146,7 @@ type Turn struct {
 	ID              int64      `json:"id"`
 	GameID          int64      `json:"game_id"`
 	TurnNo          int        `json:"turn_no"`
+	Seed            *string    `json:"seed"`
 	OrderDeadlineAt *time.Time `json:"order_deadline_at"`
 	ReleasedAt      *time.Time `json:"released_at"`
 	CreatedAt       time.Time  `json:"created_at"`
@@ -333,6 +334,13 @@ type WorldLocation struct {
 	X         int   `json:"x"`
 	Y         int   `json:"y"`
 	Z         int   `json:"z"`
+}
+
+type WorldReport struct {
+	GameID    int64  `json:"game_id"`
+	TurnNo    int    `json:"turn_no"`
+	SpeciesID int64  `json:"species_id"`
+	Body      string `json:"body"`
 }
 
 type KnowledgeSystemVisit struct {

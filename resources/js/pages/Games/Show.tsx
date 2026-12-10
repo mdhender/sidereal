@@ -45,7 +45,7 @@ function turnStatusDescription(game: Game, summary: TurnSummary): string {
         return `Turn ${summary.current_turn_no} is locked. Next stage: ${summary.next_stage_label}.`;
     }
     if (summary.current_turn_no === 0) {
-        return 'Lock Turn 0 to freeze species setup and run the 7-stage turn processing sequence.';
+        return `Lock Turn 0 to freeze species setup and run the ${summary.total_stages}-stage turn processing sequence.`;
     }
     return `Turn ${summary.current_turn_no} is open for players. Lock the turn when ready to process.`;
 }

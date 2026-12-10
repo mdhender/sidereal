@@ -369,7 +369,7 @@ func createWorldTables(ctx context.Context) error {
 		return err
 	}
 
-	return schema.Create(ctx, "world_locations", func(table *schema.Blueprint) {
+	if err := schema.Create(ctx, "world_locations", func(table *schema.Blueprint) {
 		table.ForeignID("game_id")
 		table.Integer("turn_no")
 		table.Integer("seq")
@@ -379,6 +379,19 @@ func createWorldTables(ctx context.Context) error {
 		table.Integer("z")
 
 		table.Primary("game_id", "turn_no", "seq")
+		table.Foreign("game_id", "turn_no").References("turns", "game_id", "turn_no").CascadeOnDelete()
+		table.Foreign("game_id", "species_id").References("species", "game_id", "id").CascadeOnDelete()
+	}); err != nil {
+		return err
+	}
+
+	return schema.Create(ctx, "world_reports", func(table *schema.Blueprint) {
+		table.ForeignID("game_id")
+		table.Integer("turn_no")
+		table.ForeignID("species_id")
+		table.Text("body")
+
+		table.Primary("game_id", "turn_no", "species_id")
 		table.Foreign("game_id", "turn_no").References("turns", "game_id", "turn_no").CascadeOnDelete()
 		table.Foreign("game_id", "species_id").References("species", "game_id", "id").CascadeOnDelete()
 	})

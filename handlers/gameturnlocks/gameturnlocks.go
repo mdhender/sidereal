@@ -33,6 +33,8 @@ func Store(r *web.Request) *web.Response {
 			return web.Invalid("turn", "No open turn is available to lock.")
 		case errors.Is(err, actions.ErrTurnAlreadyLocked):
 			return web.Invalid("turn", "The current turn is already locked for processing.")
+		case errors.Is(err, actions.ErrInvalidTurnSeed):
+			return web.Invalid("turn", "The current turn has an invalid random seed.")
 		default:
 			return web.Fail(err)
 		}

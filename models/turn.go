@@ -25,6 +25,11 @@ type TurnStage struct {
 
 var TurnStages = []TurnStage{
 	{
+		Key:         "locations",
+		Label:       "Locations",
+		Description: "Apply GM corrections, recompute economic efficiency, and rebuild the locations index.",
+	},
+	{
 		Key:         "combat",
 		Label:       "Combat",
 		Description: "Resolve space and planetary combat.",
@@ -50,6 +55,11 @@ var TurnStages = []TurnStage{
 		Description: "Execute post-arrival orders, landings, and transfers.",
 	},
 	{
+		Key:         "strike_locations",
+		Label:       "Strike Locations",
+		Description: "Recompute economic efficiency and rebuild the locations index after jumps.",
+	},
+	{
 		Key:         "strikes",
 		Label:       "Strikes",
 		Description: "Resolve planetary strikes and bombardments.",
@@ -57,7 +67,7 @@ var TurnStages = []TurnStage{
 	{
 		Key:         "housekeeping",
 		Label:       "Housekeeping",
-		Description: "Generate turn reports and finalize turn state.",
+		Description: "Run end-of-turn finish and generate turn reports.",
 	},
 }
 
@@ -91,6 +101,31 @@ type TurnRunStep struct {
 	EndedAt   *time.Time `json:"ended_at"`
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+type TurnRunOrder struct {
+	ID              int64     `json:"id"`
+	GameID          int64     `json:"game_id"`
+	TurnNo          int       `json:"turn_no"`
+	RunNo           int       `json:"run_no"`
+	SpeciesID       int64     `json:"species_id"`
+	OrderRevisionID *int64    `json:"order_revision_id"`
+	DefaultBody     *string   `json:"default_body"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+type TurnCorrection struct {
+	ID        int64     `json:"id"`
+	GameID    int64     `json:"game_id"`
+	TurnNo    int       `json:"turn_no"`
+	SpeciesID int64     `json:"species_id"`
+	CreatedBy *int64    `json:"created_by"`
+	Field     string    `json:"field"`
+	Value     string    `json:"value"`
+	IsActive  bool      `json:"is_active" db:",default"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 func IsTurnZeroLocked(ctx context.Context, gameID int64) (bool, error) {
