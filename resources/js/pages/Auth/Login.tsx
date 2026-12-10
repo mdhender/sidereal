@@ -7,8 +7,13 @@ export default function Login() {
     return (
         <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
             <div className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-6 shadow-xs">
-                <h1 className="text-xl font-semibold text-slate-900">{name}</h1>
-                <p className="mt-1 text-sm text-slate-600">Sign in to your account.</p>
+                <div className="flex items-center gap-3">
+                    <img src="/favicon.svg" alt="" className="size-10 shrink-0" />
+                    <div>
+                        <h1 className="text-xl/tight font-semibold text-slate-900">{name}</h1>
+                        <p className="mt-0.5 text-sm text-slate-600">Sign in to your account.</p>
+                    </div>
+                </div>
 
                 {typeof status === 'string' && status.length > 0 && (
                     <div className="mt-4 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">

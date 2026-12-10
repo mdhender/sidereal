@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="space-bg" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="#132948"/>
+      <stop offset="56%" stop-color="#091324"/>
+      <stop offset="100%" stop-color="#050a14"/>
+    </radialGradient>
+    <linearGradient id="inner-rim" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.65"/>
+      <stop offset="48%" stop-color="#1e3a5f" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.35"/>
+    </linearGradient>
+    <radialGradient id="phosphor-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fde047" stop-opacity="0.36"/>
+      <stop offset="48%" stop-color="#38bdf8" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="star-gold" cx="50%" cy="50%" r="52%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="28%" stop-color="#fef9c3"/>
+      <stop offset="62%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#f59e0b"/>
+    </radialGradient>
+    <radialGradient id="planet-emerald" cx="35%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#a7f3d0"/>
+      <stop offset="40%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </radialGradient>
+    <clipPath id="tile-clip">
+      <rect x="2" y="2" width="60" height="60" rx="13"/>
+    </clipPath>
+  </defs>
+
+  <!-- Opaque deep-space CRT tile -->
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#space-bg)"/>
+
+  <!-- Subtle 1990s star-sector coordinate grid -->
+  <g clip-path="url(#tile-clip)" stroke="#1e3a5f" stroke-width="1" opacity="0.5">
+    <line x1="16" y1="2" x2="16" y2="62"/>
+    <line x1="32" y1="2" x2="32" y2="62"/>
+    <line x1="48" y1="2" x2="48" y2="62"/>
+    <line x1="2" y1="16" x2="62" y2="16"/>
+    <line x1="2" y1="32" x2="62" y2="32"/>
+    <line x1="2" y1="48" x2="62" y2="48"/>
+  </g>
+
+  <!-- Crisp inset glass bezel rim -->
+  <rect x="2" y="2" width="60" height="60" rx="13" fill="none" stroke="url(#inner-rim)" stroke-width="1.75"/>
+
+  <!-- Phosphor bloom behind central star -->
+  <circle cx="32" cy="32" r="22" fill="url(#phosphor-glow)"/>
+
+  <!-- 1990s terminal viewfinder corner brackets -->
+  <g fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="square" opacity="0.52">
+    <path d="M 9.5 15.5 L 9.5 9.5 L 15.5 9.5"/>
+    <path d="M 48.5 9.5 L 54.5 9.5 L 54.5 15.5"/>
+    <path d="M 9.5 48.5 L 9.5 54.5 L 15.5 54.5"/>
+    <path d="M 48.5 54.5 L 54.5 54.5 L 54.5 48.5"/>
+  </g>
+
+  <!-- Tactical orbital reticle & sharp cardinal ticks -->
+  <g fill="none" stroke="#38bdf8">
+    <circle cx="32" cy="32" r="19.5" stroke-width="2.8"/>
+    <g stroke-width="2.6" stroke-linecap="butt">
+      <line x1="32" y1="7" x2="32" y2="13"/>
+      <line x1="32" y1="51" x2="32" y2="57"/>
+      <line x1="7" y1="32" x2="13" y2="32"/>
+      <line x1="51" y1="32" x2="57" y2="32"/>
+    </g>
+  </g>
+
+  <!-- Orbiting homeworld / scout beacon (phosphor emerald) -->
+  <circle cx="45.8" cy="18.2" r="6.3" fill="#081222"/>
+  <circle cx="45.8" cy="18.2" r="4.3" fill="url(#planet-emerald)"/>
+
+  <!-- Central 4-point sidereal star -->
+  <path d="M 32 16 L 35.9 28.1 L 48 32 L 35.9 35.9 L 32 48 L 28.1 35.9 L 16 32 L 28.1 28.1 Z" fill="url(#star-gold)"/>
+</svg>

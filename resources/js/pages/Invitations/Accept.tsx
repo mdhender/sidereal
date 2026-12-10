@@ -13,10 +13,15 @@ export default function Accept({ token, email, role }: AcceptProps) {
     return (
         <div className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
             <div className="w-full max-w-sm rounded-lg border border-slate-200 bg-white p-6 shadow-xs">
-                <h1 className="text-xl font-semibold text-slate-900">Join {name}</h1>
-                <p className="mt-1 text-sm text-slate-600">
-                    You were invited as a <strong>{formatRole(role)}</strong> ({email}).
-                </p>
+                <div className="flex items-start gap-3">
+                    <img src="/favicon.svg" alt="" className="mt-0.5 size-10 shrink-0" />
+                    <div className="min-w-0">
+                        <h1 className="text-xl/tight font-semibold text-slate-900">Join {name}</h1>
+                        <p className="mt-0.5 text-sm text-slate-600">
+                            You were invited as a <strong>{formatRole(role)}</strong> ({email}).
+                        </p>
+                    </div>
+                </div>
 
                 <Form action={`/invitations/${token}`} method="post" className="mt-6 flex flex-col gap-4">
                     {({ errors, processing }) => (

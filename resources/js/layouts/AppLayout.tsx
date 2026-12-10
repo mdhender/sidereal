@@ -13,7 +13,6 @@ import {
     QueueListIcon,
     RocketLaunchIcon,
     ShieldCheckIcon,
-    SparklesIcon,
     Squares2X2Icon,
     UsersIcon,
 } from '@heroicons/react/16/solid';
@@ -117,7 +116,7 @@ export default function AppLayout({ title, children }: AppLayoutProps) {
                 <Sidebar>
                     <SidebarHeader>
                         <SidebarItem href="/">
-                            <SparklesIcon />
+                            <img src="/favicon.svg" alt="" data-slot="avatar" className="shrink-0" />
                             <SidebarLabel>{appName}</SidebarLabel>
                         </SidebarItem>
                     </SidebarHeader>
