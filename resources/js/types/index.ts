@@ -419,6 +419,7 @@ export type TurnWorkflowState = {
     can_approve_release: boolean;
     can_unlock: boolean;
     report_species: ReportSpeciesLink[];
+    released_report_species: ReportSpeciesLink[];
     past_turns: Turn[];
     past_runs: TurnRun[];
 };

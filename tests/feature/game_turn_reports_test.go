@@ -193,6 +193,31 @@ func TestTurnReportAuthorizationAndVisibility(t *testing.T) {
 		AssertProp("canManage", false)
 	client.ActingAs(&player2).Get(reportPath1).AssertNotFound()
 	client.ActingAs(&gm).Get(reportPath1).AssertOK()
+
+	// Process Turn 1 through all 7 stages and verify world state carried forward for Turn 1 reports.
+	client.ActingAs(&gm).Post(client.Route("games.turns.lock.store", "game", &game), nil).AssertRedirect(turnsPath)
+	for range models.TurnStages {
+		client.ActingAs(&gm).Post(client.Route("games.turns.stages.store", "game", &game), nil).AssertRedirect(turnsPath)
+	}
+
+	workflow, err := actions.LoadTurnWorkflowState(client.Context(), &game)
+	if err != nil {
+		t.Fatalf("load turn 1 workflow state: %v", err)
+	}
+	if len(workflow.ReportSpecies) != 2 {
+		t.Fatalf("expected 2 reportable species on Turn 1, got %d", len(workflow.ReportSpecies))
+	}
+	if len(workflow.ReleasedReportSpecies) != 2 {
+		t.Fatalf("expected 2 released report species for Turn 0, got %d", len(workflow.ReleasedReportSpecies))
+	}
+
+	turn1ReportPath := client.Route("games.turns.reports.show", "game", &game, "turnNo", 1, "species", &sp1)
+	client.ActingAs(&gm).Get(turn1ReportPath).AssertOK().AssertInertia("Games/TurnReport")
+	client.ActingAs(&player1).Get(turn1ReportPath).AssertForbidden()
+
+	// Release Turn 2 -> Player 1 can now view Turn 1 report.
+	client.ActingAs(&gm).Post(client.Route("games.turns.release.store", "game", &game), nil).AssertRedirect(turnsPath)
+	client.ActingAs(&player1).Get(turn1ReportPath).AssertOK().AssertInertia("Games/TurnReport")
 }
 
 func TestComputeLSNMatchesLegacyMockupExamples(t *testing.T) {

@@ -9,6 +9,7 @@ import { Heading, Subheading } from '@/components/catalyst/heading';
 import { Select } from '@/components/catalyst/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/catalyst/table';
 import { Text } from '@/components/catalyst/text';
+import { HelpPopover } from '@/components/HelpPopover';
 import AppLayout from '@/layouts/AppLayout';
 import type { Game, ReportSpeciesLink, TurnReport, TurnReportPlanetGas } from '@/types';
 
@@ -380,7 +381,16 @@ export default function TurnReportPage({ game, report, canManage, speciesLinks }
                                     {colony.fleet_maintenance_cost} = {colony.available_to_spend}
                                 </DescriptionDetails>
 
-                                <DescriptionTerm>Shipyard Capacity</DescriptionTerm>
+                                <DescriptionTerm>
+                                    <span className="inline-flex items-center gap-1.5">
+                                        <span>Shipyard Capacity</span>
+                                        <HelpPopover label="Explain Shipyard Capacity" title="Shipyard Capacity">
+                                            The number of shipyards currently operational on this planet. Each shipyard
+                                            lets you construct one starship or starbase per turn, so higher capacity
+                                            allows building multiple ships in parallel.
+                                        </HelpPopover>
+                                    </span>
+                                </DescriptionTerm>
                                 <DescriptionDetails>{colony.shipyards}</DescriptionDetails>
                             </DescriptionList>
                         </section>

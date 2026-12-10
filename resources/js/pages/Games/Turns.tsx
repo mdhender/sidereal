@@ -312,7 +312,7 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                             <TableRow>
                                 <TableHeader>Turn</TableHeader>
                                 <TableHeader>Released At</TableHeader>
-                                {workflow.report_species.length > 0 && <TableHeader>Reports</TableHeader>}
+                                {workflow.released_report_species.length > 0 && <TableHeader>Reports</TableHeader>}
                             </TableRow>
                         </TableHead>
                         <TableBody>
@@ -320,11 +320,11 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                 <TableRow key={turn.id}>
                                     <TableCell className="font-medium">Turn {turn.turn_no}</TableCell>
                                     <TableCell>{formatTimestamp(turn.released_at)}</TableCell>
-                                    {workflow.report_species.length > 0 && (
+                                    {workflow.released_report_species.length > 0 && (
                                         <TableCell>
                                             <Button
                                                 outline
-                                                href={`/games/${game.id}/turns/${turn.turn_no}/reports/${workflow.report_species[0].species_id}`}
+                                                href={`/games/${game.id}/turns/${turn.turn_no}/reports/${workflow.released_report_species[0].species_id}`}
                                             >
                                                 View Reports
                                             </Button>
