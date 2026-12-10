@@ -19,6 +19,7 @@ This is a full-stack Laravel for Go application with an Inertia + React + TypeSc
 ## Commands
 
 - Run tests: `go test ./...` (filter by name, e.g. `go test ./tests/feature -run Posts`)
+  - We don't use CI or GitHub Actions. Run the relevant tests and checks locally before committing or pushing, and don't subscribe to or wait for CI results after a push.
 - Run app commands: `laravel <command>` (e.g. `laravel route:list`, `laravel list`, `laravel migrate`), or `go run . <command>` if the `laravel` CLI is not installed
 - Vet Go: `go vet ./...`
 - Format Go: `gofmt -w .`
