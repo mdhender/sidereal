@@ -839,6 +839,31 @@ export function formatOrderLine(
         }
         case 'auto':
             return 'Auto';
+        case 'battle':
+            return `Battle ${order.battle_x ?? '?'} ${order.battle_y ?? '?'} ${order.battle_z ?? '?'}`;
+        case 'haven':
+            return `Haven ${order.haven_x ?? '?'} ${order.haven_y ?? '?'} ${order.haven_z ?? '?'}`;
+        case 'engage':
+            return order.pn
+                ? `Engage ${order.engage_option ?? '?'} ${order.pn}`
+                : `Engage ${order.engage_option ?? '?'}`;
+        case 'target':
+            return `Target ${order.target ?? '?'}`;
+        case 'withdraw':
+            return `Withdraw ${order.transport_age ?? '?'} ${order.warship_age ?? '?'} ${order.fleet_percent ?? '?'}`;
+        case 'attack':
+        case 'hijack': {
+            const verb = kind === 'hijack' ? 'Hijack' : 'Attack';
+            if (order.target_species_id !== null && order.target_species_id !== undefined) {
+                return `${verb} SP ${speciesName(order.target_species_id)}`;
+            }
+            if (order.distorted_no !== null && order.distorted_no !== undefined) {
+                return `${verb} SP ${order.distorted_no}`;
+            }
+            return `${verb} 0`;
+        }
+        case 'summary':
+            return 'Summary';
         default:
             return order.formatted_line || `${order.kind.toUpperCase()}`;
     }

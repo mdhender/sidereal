@@ -65,20 +65,21 @@ type TurnSummary struct {
 }
 
 type TurnWorkflowState struct {
-	CurrentTurn           *models.Turn        `json:"current_turn"`
-	ActiveRun             *models.TurnRun     `json:"active_run"`
-	Stages                []TurnStageView     `json:"stages"`
-	CompletedStages       int                 `json:"completed_stages"`
-	TotalStages           int                 `json:"total_stages"`
-	NextStage             *TurnStageView      `json:"next_stage"`
-	CanLock               bool                `json:"can_lock"`
-	CanAdvance            bool                `json:"can_advance"`
-	CanApproveRelease     bool                `json:"can_approve_release"`
-	CanUnlock             bool                `json:"can_unlock"`
-	ReportSpecies         []ReportSpeciesLink `json:"report_species"`
-	ReleasedReportSpecies []ReportSpeciesLink `json:"released_report_species"`
-	PastTurns             []models.Turn       `json:"past_turns"`
-	PastRuns              []models.TurnRun    `json:"past_runs"`
+	CurrentTurn           *models.Turn            `json:"current_turn"`
+	ActiveRun             *models.TurnRun         `json:"active_run"`
+	Stages                []TurnStageView         `json:"stages"`
+	CompletedStages       int                     `json:"completed_stages"`
+	TotalStages           int                     `json:"total_stages"`
+	NextStage             *TurnStageView          `json:"next_stage"`
+	CanLock               bool                    `json:"can_lock"`
+	CanAdvance            bool                    `json:"can_advance"`
+	CanApproveRelease     bool                    `json:"can_approve_release"`
+	CanUnlock             bool                    `json:"can_unlock"`
+	ReportSpecies         []ReportSpeciesLink     `json:"report_species"`
+	ReleasedReportSpecies []ReportSpeciesLink     `json:"released_report_species"`
+	OrderSubmissions      []OrderSubmissionStatus `json:"order_submissions"`
+	PastTurns             []models.Turn           `json:"past_turns"`
+	PastRuns              []models.TurnRun        `json:"past_runs"`
 }
 
 func LoadTurnSummary(ctx context.Context, game *models.Game) (TurnSummary, error) {
@@ -140,6 +141,7 @@ func LoadTurnWorkflowState(ctx context.Context, game *models.Game) (TurnWorkflow
 		TotalStages:           len(models.TurnStages),
 		ReportSpecies:         []ReportSpeciesLink{},
 		ReleasedReportSpecies: []ReportSpeciesLink{},
+		OrderSubmissions:      []OrderSubmissionStatus{},
 		PastTurns:             []models.Turn{},
 		PastRuns:              []models.TurnRun{},
 	}
@@ -237,6 +239,14 @@ func LoadTurnWorkflowState(ctx context.Context, game *models.Game) (TurnWorkflow
 			return TurnWorkflowState{}, err
 		}
 		state.ReportSpecies = links
+	}
+
+	if state.CurrentTurn != nil && state.CurrentTurn.TurnNo > 0 {
+		submissions, err := LoadOrderSubmissions(ctx, game.ID, state.CurrentTurn.TurnNo)
+		if err != nil {
+			return TurnWorkflowState{}, err
+		}
+		state.OrderSubmissions = submissions
 	}
 
 	if len(state.PastTurns) > 0 {

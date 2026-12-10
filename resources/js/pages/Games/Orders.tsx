@@ -13,9 +13,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Badge } from '@/components/catalyst/badge';
 import { Button } from '@/components/catalyst/button';
 import { Dialog, DialogActions, DialogDescription, DialogTitle } from '@/components/catalyst/dialog';
-import { Heading, Subheading } from '@/components/catalyst/heading';
+import { Heading } from '@/components/catalyst/heading';
 import { Text } from '@/components/catalyst/text';
-import { computeWorkbenchBudget, formatOrderLine } from '@/components/orders/calculations';
+import { BattleEditor } from '@/components/orders/BattleEditor';
+import { computeWorkbenchBudget } from '@/components/orders/calculations';
 import { JumpsEditor } from '@/components/orders/JumpsEditor';
 import { PhaseSequenceEditor } from '@/components/orders/PhaseSequenceEditor';
 import { ProductionEditor } from '@/components/orders/ProductionEditor';
@@ -233,6 +234,17 @@ export default function Orders({ game, workbench, canManage }: GamesOrdersProps)
             [next[idxA], next[idxB]] = [next[idxB], next[idxA]];
             return next;
         });
+        setHasUnsavedChanges(true);
+    }
+
+    function handleReplacePhaseOrders(phase: OrderPhase, rows: Omit<OrderEntry, 'seq'>[]) {
+        setOrders((prev) => [
+            ...prev.filter((o) => o.phase !== phase),
+            ...attachClientIds(
+                rows.map((r, i) => ({ ...r, phase, seq: i + 1 })),
+                idCounter,
+            ),
+        ]);
         setHasUnsavedChanges(true);
     }
 
@@ -606,27 +618,14 @@ export default function Orders({ game, workbench, canManage }: GamesOrdersProps)
                     )}
 
                     {(activeTab === 'combat' || activeTab === 'strikes') && (
-                        <section className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
-                            <Subheading className="capitalize">{activeTab.replace('_', '-')} Phase</Subheading>
-                            <Text className="mt-1">
-                                Dedicated builders for {activeTab.replace('_', '-')} orders arrive in the next rollout
-                                phases. Any existing orders in this phase are preserved when saving your draft.
-                            </Text>
-                            {orders.filter((o) => o.phase === activeTab).length > 0 && (
-                                <ol className="mt-4 divide-y divide-zinc-200 rounded-lg border border-zinc-200 dark:divide-zinc-800 dark:border-zinc-800">
-                                    {orders
-                                        .filter((o) => o.phase === activeTab)
-                                        .map((ord, idx) => (
-                                            <li
-                                                key={ord.client_id ?? ord.id ?? idx}
-                                                className="px-3.5 py-2.5 font-mono text-xs text-zinc-800 dark:text-zinc-200"
-                                            >
-                                                {idx + 1}. {formatOrderLine(ord, workbench)}
-                                            </li>
-                                        ))}
-                                </ol>
-                            )}
-                        </section>
+                        <BattleEditor
+                            key={activeTab}
+                            phase={activeTab}
+                            workbench={workbench}
+                            orders={orders}
+                            editable={isEditable}
+                            onReplacePhaseOrders={handleReplacePhaseOrders}
+                        />
                     )}
                 </div>
 

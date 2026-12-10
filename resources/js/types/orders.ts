@@ -103,6 +103,7 @@ export type OrderColonyContext = {
     is_mining: boolean;
     is_resort: boolean;
     is_besieged: boolean;
+    is_populated: boolean;
     x: number;
     y: number;
     z: number;
@@ -238,6 +239,18 @@ export type OrderWorkbenchState = {
     preview_text: string;
     validation: OrderValidationResult;
     rejected_orders: RejectedOrder[];
+};
+
+export type OrderSubmissionStatus = {
+    species_id: number;
+    species_no: number;
+    name: string;
+    user_name: string;
+    status: 'none' | 'draft' | 'submitted' | 'withdrawn';
+    revision_no: number | null;
+    submitted_at: string | null;
+    order_count: number;
+    warning_count: number;
 };
 
 export type PlayerOrderSummary = {

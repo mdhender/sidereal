@@ -125,6 +125,7 @@ type OrderColonyContext struct {
 	IsMining         bool           `json:"is_mining"`
 	IsResort         bool           `json:"is_resort"`
 	IsBesieged       bool           `json:"is_besieged"`
+	IsPopulated      bool           `json:"is_populated"`
 	X                int            `json:"x"`
 	Y                int            `json:"y"`
 	Z                int            `json:"z"`
@@ -357,6 +358,96 @@ func LoadPlayerOrderSummary(ctx context.Context, game *models.Game, species *mod
 	return summary, nil
 }
 
+// OrderSubmissionStatus is one species' row in the GM order register.
+type OrderSubmissionStatus struct {
+	SpeciesID    int64      `json:"species_id"`
+	SpeciesNo    int        `json:"species_no"`
+	Name         string     `json:"name"`
+	UserName     string     `json:"user_name"`
+	Status       string     `json:"status"` // submitted, draft, withdrawn or none
+	RevisionNo   *int       `json:"revision_no"`
+	SubmittedAt  *time.Time `json:"submitted_at"`
+	OrderCount   int        `json:"order_count"`
+	WarningCount int        `json:"warning_count"`
+}
+
+// LoadOrderSubmissions lists every assigned species' orders for the turn as
+// lock binds them: the latest submitted revision, unless it was withdrawn.
+func LoadOrderSubmissions(ctx context.Context, gameID int64, turnNo int) ([]OrderSubmissionStatus, error) {
+	speciesLinks, err := ListReportableSpecies(ctx, gameID, max(0, turnNo-1))
+	if err != nil {
+		return nil, err
+	}
+
+	revs, err := model.Query[models.OrderRevision]().
+		WhereEq("game_id", gameID).
+		WhereEq("turn_no", turnNo).
+		OrderByDesc("revision_no").
+		Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load order revisions for register: %w", err)
+	}
+	speciesRows, err := model.Query[models.Species]().WhereEq("game_id", gameID).Get(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load species for register: %w", err)
+	}
+	speciesByID := make(map[int64]models.Species, len(speciesRows))
+	for _, sp := range speciesRows {
+		speciesByID[sp.ID] = sp
+	}
+
+	latestSubmitted := make(map[int64]models.OrderRevision)
+	hasDraft := make(map[int64]bool)
+	for _, rev := range revs {
+		if rev.SubmittedAt == nil {
+			hasDraft[rev.SpeciesID] = true
+			continue
+		}
+		if _, ok := latestSubmitted[rev.SpeciesID]; !ok {
+			latestSubmitted[rev.SpeciesID] = rev
+		}
+	}
+
+	rows := make([]OrderSubmissionStatus, 0, len(speciesLinks))
+	for _, link := range speciesLinks {
+		row := OrderSubmissionStatus{
+			SpeciesID: link.SpeciesID,
+			SpeciesNo: link.SpeciesNo,
+			Name:      link.Name,
+			UserName:  link.UserName,
+			Status:    "none",
+		}
+		rev, ok := latestSubmitted[link.SpeciesID]
+		switch {
+		case ok && rev.WithdrawnAt == nil:
+			row.Status = "submitted"
+			revNo := rev.RevisionNo
+			row.RevisionNo = &revNo
+			row.SubmittedAt = rev.SubmittedAt
+
+			count, err := model.Query[models.Order]().WhereEq("order_revision_id", rev.ID).Count(ctx)
+			if err != nil {
+				return nil, fmt.Errorf("count register orders: %w", err)
+			}
+			row.OrderCount = int(count)
+
+			species := speciesByID[link.SpeciesID]
+			validation, err := ValidateOrderRevision(ctx, gameID, turnNo, &species, rev.ID)
+			if err != nil {
+				return nil, err
+			}
+			row.WarningCount = len(validation.Warnings)
+		case ok:
+			row.Status = "withdrawn"
+			row.SubmittedAt = rev.SubmittedAt
+		case hasDraft[link.SpeciesID]:
+			row.Status = "draft"
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
 func LoadOrderWorkbench(
 	ctx context.Context,
 	game *models.Game,
@@ -466,7 +557,8 @@ func LoadOrderWorkbench(
 	switch {
 	case (!isOpenTurn || isLocked) && lockedSummary != nil:
 		working = lockedSummary
-	case isOpenTurn && !isLocked && draftSummary != nil:
+	// Only the owner edits the draft; anyone else inspects what lock will bind.
+	case isOpenTurn && !isLocked && canEdit && draftSummary != nil:
 		working = draftSummary
 	case submittedSummary != nil:
 		working = submittedSummary
@@ -1375,6 +1467,7 @@ func loadSpeciesOrderSnapshot(ctx context.Context, gameID int64, asOfTurn int, s
 			IsMining:         isMining,
 			IsResort:         isResort,
 			IsBesieged:       n.SiegeEff != 0,
+			IsPopulated:      n.Status&enginemodel.Populated != 0,
 			X:                n.X,
 			Y:                n.Y,
 			Z:                n.Z,

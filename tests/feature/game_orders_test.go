@@ -1,6 +1,7 @@
 package feature_test
 
 import (
+	"fmt"
 	"net/url"
 	"strconv"
 	"strings"
@@ -858,6 +859,188 @@ func TestPhase2PreDeparturePostArrivalDiplomacyAndMessages(t *testing.T) {
 	} {
 		if !strings.Contains(wbT2Valid.PreviewText, snippet) {
 			t.Fatalf("expected Turn 2 preview text to contain %q, got:\n%s", snippet, wbT2Valid.PreviewText)
+		}
+	}
+}
+
+func TestPhase3BattleOrdersAndGMOrderRegister(t *testing.T) {
+	client := tests.New(t)
+	ctx := client.Context()
+
+	gm, game, assigned := setupLaunchedGameForTurnOne(t, client, 3)
+	sp1, sp2, sp3 := assigned[0], assigned[1], assigned[2]
+	player1, err := model.Find[models.User](ctx, *sp1.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	player2, err := model.Find[models.User](ctx, *sp2.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ordersPath := client.Route("games.orders.show", "game", &game)
+	draftPath := client.Route("games.orders.draft.update", "game", &game)
+	submitPath := client.Route("games.orders.submission.store", "game", &game)
+
+	turn1, err := actions.FindTurnByNo(ctx, game.ID, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wb, err := actions.LoadOrderWorkbench(ctx, &game, &turn1, &sp1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := wb.Colonies[0]
+	at := func(kind string, fields map[string]any) map[string]any {
+		row := map[string]any{"phase": "combat", "kind": kind, "battle_x": home.X, "battle_y": home.Y, "battle_z": home.Z}
+		for k, v := range fields {
+			row[k] = v
+		}
+		return row
+	}
+
+	// Hard errors: an order before any Battle, a battle where SP1 has nothing,
+	// a planet option without an orbit, out-of-range Withdraw, and a
+	// combat-only Engage option in Strikes.
+	badOrders := []map[string]any{
+		{"phase": "combat", "kind": "target", "target": 1},
+		{"phase": "combat", "kind": "battle", "battle_x": home.X + 1, "battle_y": home.Y, "battle_z": home.Z},
+		at("battle", nil),
+		at("engage", map[string]any{"engage_option": 2}),
+		at("withdraw", map[string]any{"transport_age": 0, "warship_age": 150, "fleet_percent": 10}),
+		{"phase": "strikes", "kind": "battle", "battle_x": home.X, "battle_y": home.Y, "battle_z": home.Z},
+		{"phase": "strikes", "kind": "engage", "engage_option": 5, "pn": home.PN, "battle_x": home.X, "battle_y": home.Y, "battle_z": home.Z},
+	}
+	client.ActingAs(&player1).
+		PutJSON(draftPath, map[string]any{"orders": badOrders}).
+		AssertRedirect(ordersPath)
+	wbBad, err := actions.LoadOrderWorkbench(ctx, &game, &turn1, &sp1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var errMsgs []string
+	for _, e := range wbBad.Validation.Errors {
+		errMsgs = append(errMsgs, e.Phase+": "+e.Message)
+	}
+	joined := strings.Join(errMsgs, "\n")
+	for _, want := range []string{
+		"combat: Combat orders must follow a Battle order.",
+		"combat: You have no ships or populated colonies in sector",
+		"needs a planet orbit",
+		"from 0 to 100",
+		"strikes: Strikes allow only Engage options 0–4.",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected validation error %q, got:\n%s", want, joined)
+		}
+	}
+	client.ActingAs(&player1).
+		PostJSON(submitPath, map[string]any{"orders": badOrders}).
+		AssertStatus(422)
+
+	// A full battle card in Combat and a defensive one in Strikes.
+	validOrders := []map[string]any{
+		at("battle", nil),
+		at("engage", map[string]any{"engage_option": 2, "pn": home.PN}),
+		at("attack", nil),
+		at("target", map[string]any{"target": 1}),
+		at("withdraw", map[string]any{"transport_age": 10, "warship_age": 20, "fleet_percent": 30}),
+		at("haven", map[string]any{"haven_x": home.X + 1, "haven_y": home.Y, "haven_z": home.Z}),
+		at("summary", nil),
+		{"phase": "strikes", "kind": "battle", "battle_x": home.X, "battle_y": home.Y, "battle_z": home.Z},
+		{"phase": "strikes", "kind": "engage", "engage_option": 0, "battle_x": home.X, "battle_y": home.Y, "battle_z": home.Z},
+	}
+	client.ActingAs(&player1).
+		PostJSON(submitPath, map[string]any{"orders": validOrders}).
+		AssertRedirect(ordersPath)
+
+	wbValid, err := actions.LoadOrderWorkbench(ctx, &game, &turn1, &sp1, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !wbValid.Validation.Valid {
+		t.Fatalf("expected valid battle orders, got errors: %+v", wbValid.Validation.Errors)
+	}
+	battleLine := fmt.Sprintf("Battle %d %d %d", home.X, home.Y, home.Z)
+	for _, snippet := range []string{
+		"START COMBAT\n    " + battleLine + "\n    Engage 2 " + strconv.Itoa(home.PN) + "\n    Attack 0\n    Target 1\n    Withdraw 10 20 30\n",
+		fmt.Sprintf("Haven %d %d %d", home.X+1, home.Y, home.Z),
+		"Summary\nEND",
+		"START STRIKES\n    " + battleLine + "\n    Engage 0\nEND",
+	} {
+		if !strings.Contains(wbValid.PreviewText, snippet) {
+			t.Fatalf("expected preview to contain %q, got:\n%s", snippet, wbValid.PreviewText)
+		}
+	}
+	warned := false
+	for _, w := range wbValid.Validation.Warnings {
+		warned = warned || strings.Contains(w.Message, "no declared enemies")
+	}
+	if !warned {
+		t.Fatalf("expected Attack 0 without enemies to warn, got: %+v", wbValid.Validation.Warnings)
+	}
+
+	// SP1 opens a copy-on-edit draft; SP2 only saves a draft; SP3 never starts.
+	client.ActingAs(&player1).Post(client.Route("games.orders.draft.store", "game", &game), nil).AssertRedirect(ordersPath)
+	client.ActingAs(&player2).
+		PutJSON(draftPath, map[string]any{"orders": []map[string]any{{"phase": "post_arrival", "kind": "auto"}}}).
+		AssertRedirect(ordersPath)
+
+	workflow, err := actions.LoadTurnWorkflowState(ctx, &game)
+	if err != nil {
+		t.Fatal(err)
+	}
+	statusBySpecies := make(map[int64]actions.OrderSubmissionStatus)
+	for _, s := range workflow.OrderSubmissions {
+		statusBySpecies[s.SpeciesID] = s
+	}
+	if s := statusBySpecies[sp1.ID]; s.Status != "submitted" || s.RevisionNo == nil || *s.RevisionNo != 1 ||
+		s.SubmittedAt == nil || s.OrderCount != len(validOrders) || s.WarningCount == 0 {
+		t.Fatalf("expected SP1 submitted rev 1 with %d orders and warnings, got %+v", len(validOrders), s)
+	}
+	if s := statusBySpecies[sp2.ID]; s.Status != "draft" {
+		t.Fatalf("expected SP2 draft only, got %+v", s)
+	}
+	if s := statusBySpecies[sp3.ID]; s.Status != "none" {
+		t.Fatalf("expected SP3 not started, got %+v", s)
+	}
+	client.ActingAs(&gm).Get(client.Route("games.turns.show", "game", &game)).AssertOK()
+
+	// GM inspection shows the submission lock will bind, not SP1's open draft.
+	client.ActingAs(&gm).
+		Get(client.Route("games.turns.orders.show", "game", &game, "turnNo", "1", "species", &sp1)).
+		AssertOK()
+	wbGM, err := actions.LoadOrderWorkbench(ctx, &game, &turn1, &sp1, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if wbGM.Revisions.Working == nil || wbGM.Revisions.Working.Status != "submitted" || wbGM.Revisions.Working.RevisionNo != 1 {
+		t.Fatalf("expected GM to inspect submitted rev 1, got %+v", wbGM.Revisions.Working)
+	}
+
+	// The submitted battle orders run through the real engine.
+	if _, err := actions.LockCurrentTurn(ctx, &game, gm.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := actions.RunRemainingTurnStages(ctx, &game); err != nil {
+		t.Fatal(err)
+	}
+	report, err := actions.LoadTurnReport(ctx, &game, &turn1, &sp1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(report.EventLog, "!!! Order ignored:") {
+		t.Fatalf("expected battle orders to run without ignored orders, got log:\n%s", report.EventLog)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("A battle order was issued for sector %d %d %d.", home.X, home.Y, home.Z),
+		fmt.Sprintf("Engagement order 2 %d was specified.", home.PN),
+		"Withdrawal conditions were set to 10 20 30.",
+		"Summary mode was specified.",
+		"Strike orders:",
+	} {
+		if !strings.Contains(report.EventLog, want) {
+			t.Fatalf("expected event log to contain %q, got:\n%s", want, report.EventLog)
 		}
 	}
 }

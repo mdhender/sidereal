@@ -1,3 +1,5 @@
+import type { OrderSubmissionStatus } from './orders';
+
 export * from './orders';
 
 export type Role = 'admin' | 'game_master' | 'player';
@@ -433,6 +435,7 @@ export type TurnWorkflowState = {
     can_unlock: boolean;
     report_species: ReportSpeciesLink[];
     released_report_species: ReportSpeciesLink[];
+    order_submissions: OrderSubmissionStatus[];
     past_turns: Turn[];
     past_runs: TurnRun[];
 };

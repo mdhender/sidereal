@@ -85,7 +85,15 @@ type orderValidationState struct {
 	colonyHasOrders       map[int]bool
 	newShipNames          map[string]bool
 	jumpedShips           map[int]bool
+
+	battlePhase   string
+	battle        *sectorPos
+	battleSectors map[sectorPos]bool
+	engageCount   int
 }
+
+// maxBattleEngageOptions mirrors maxEngageOptions in engine/combat.go.
+const maxBattleEngageOptions = 20
 
 func validateOrderEntriesWithSnapshot(
 	snap speciesOrderSnapshot,
@@ -193,6 +201,8 @@ func validateOrderEntriesWithSnapshot(
 			validateProductionEntry(st, e, kind, addErr, addWarn)
 		case OrderPhasePostArrival:
 			validateSequencePhaseEntry(st, e, OrderPhasePostArrival, kind, addErr, addWarn)
+		case OrderPhaseCombat, OrderPhaseStrikes:
+			validateBattleEntry(st, e, phase, kind, addErr, addWarn)
 		}
 	}
 
@@ -864,7 +874,7 @@ func (st *orderValidationState) resolveShipForPhase(phase string, idx *int, name
 			return nil, false
 		}
 		var sec *sectorPos
-		if phase == OrderPhasePostArrival {
+		if phase == OrderPhasePostArrival || phase == OrderPhaseStrikes {
 			sec = st.shipProjectedSector[sh.Idx]
 		} else {
 			pos := sectorPos{x: sh.X, y: sh.Y, z: sh.Z}
@@ -895,7 +905,7 @@ func (st *orderValidationState) resolveShipForPhase(phase string, idx *int, name
 	}
 	if sh, ok := st.snap.shipByName[upper]; ok {
 		var sec *sectorPos
-		if phase == OrderPhasePostArrival {
+		if phase == OrderPhasePostArrival || phase == OrderPhaseStrikes {
 			sec = st.shipProjectedSector[sh.Idx]
 		} else {
 			pos := sectorPos{x: sh.X, y: sh.Y, z: sh.Z}
@@ -1462,6 +1472,206 @@ func validateSequencePhaseEntry(
 		}
 		st.autoSeen = true
 	}
+}
+
+// validateBattleEntry checks a Combat or Strikes order against the battle
+// opened by the most recent Battle order in the same phase, as the engine's
+// combat order loop reads them.
+func validateBattleEntry(
+	st *orderValidationState,
+	e OrderEntry,
+	phase, kind string,
+	addErr func(OrderEntry, string, string),
+	addWarn func(OrderEntry, string, string),
+) {
+	if st.battlePhase != phase {
+		st.battlePhase = phase
+		st.battle = nil
+		st.battleSectors = make(map[sectorPos]bool)
+	}
+
+	if kind == "battle" {
+		st.battle = nil
+		if e.BattleX == nil || e.BattleY == nil || e.BattleZ == nil {
+			addErr(e, "battle", "Battle requires sector coordinates.")
+			return
+		}
+		pos := sectorPos{x: *e.BattleX, y: *e.BattleY, z: *e.BattleZ}
+		st.battle = &pos
+		st.engageCount = 0
+		if pos.x < 0 || pos.y < 0 || pos.z < 0 {
+			addErr(e, "battle", "Battle coordinates cannot be negative.")
+			return
+		}
+		if st.battleSectors[pos] {
+			addErr(e, "battle", fmt.Sprintf("Sector %d %d %d already has a battle in this phase; combine its orders into one battle.", pos.x, pos.y, pos.z))
+			return
+		}
+		st.battleSectors[pos] = true
+
+		present, certain := st.presentInSector(phase, pos)
+		switch {
+		case present:
+		case phase == OrderPhaseCombat:
+			addErr(e, "battle", fmt.Sprintf("You have no ships or populated colonies in sector %d %d %d, so the engine ignores this battle and its orders.", pos.x, pos.y, pos.z))
+		case certain:
+			addWarn(e, "battle", fmt.Sprintf("None of your ships or populated colonies are expected in sector %d %d %d after jumps, so the engine will likely ignore this battle.", pos.x, pos.y, pos.z))
+		}
+		return
+	}
+
+	if st.battle == nil {
+		addErr(e, "battle", "Combat orders must follow a Battle order.")
+		return
+	}
+	if e.BattleX != nil && e.BattleY != nil && e.BattleZ != nil &&
+		(sectorPos{x: *e.BattleX, y: *e.BattleY, z: *e.BattleZ}) != *st.battle {
+		addErr(e, "battle", "Order is filed under a different sector than the Battle order before it.")
+	}
+
+	switch kind {
+	case "engage":
+		if e.EngageOption == nil {
+			addErr(e, "engage_option", "Engage requires an option.")
+			return
+		}
+		opt := orders.EngageOption(*e.EngageOption)
+		if phase == OrderPhaseStrikes && (opt < orders.DefenseInPlace || opt > orders.PlanetAttack) {
+			addErr(e, "engage_option", "Strikes allow only Engage options 0–4.")
+			return
+		}
+		if opt < orders.DefenseInPlace || opt > orders.Siege {
+			addErr(e, "engage_option", "Engage option must be 0–7.")
+			return
+		}
+		if opt.NeedsPlanet() && (e.PN == nil || *e.PN < 1 || *e.PN > 9) {
+			addErr(e, "pn", fmt.Sprintf("Engage option %d needs a planet orbit from 1 to 9.", opt))
+			return
+		}
+		st.engageCount++
+		if st.engageCount > maxBattleEngageOptions {
+			addErr(e, "engage_option", fmt.Sprintf("A battle accepts at most %d Engage orders.", maxBattleEngageOptions))
+		}
+
+	case "target":
+		if e.Target == nil || *e.Target < 1 || *e.Target > 4 {
+			addErr(e, "target", "Target must be 1 (warships), 2 (transports), 3 (starbases) or 4 (planetary defenses).")
+		}
+
+	case "withdraw":
+		for _, v := range []struct {
+			field string
+			val   *int
+		}{
+			{"transport_age", e.TransportAge},
+			{"warship_age", e.WarshipAge},
+			{"fleet_percent", e.FleetPercent},
+		} {
+			if v.val == nil || *v.val < 0 || *v.val > 100 {
+				addErr(e, v.field, "Withdraw conditions must each be from 0 to 100.")
+				return
+			}
+		}
+
+	case "haven":
+		if e.HavenX == nil || e.HavenY == nil || e.HavenZ == nil {
+			addErr(e, "haven", "Haven requires sector coordinates.")
+			return
+		}
+		if *e.HavenX < 0 || *e.HavenY < 0 || *e.HavenZ < 0 {
+			addErr(e, "haven", "Haven coordinates cannot be negative.")
+		}
+
+	case "attack", "hijack":
+		switch {
+		case e.TargetSpeciesID != nil:
+			sp, ok := st.snap.knownByID[*e.TargetSpeciesID]
+			if !ok {
+				addErr(e, "target_species_id", fmt.Sprintf("You can only %s a species you have met.", kind))
+				return
+			}
+			if len(sp.Name) < 5 {
+				addErr(e, "target_species_id", fmt.Sprintf("The engine cannot match species names shorter than 5 letters, so it ignores %s SP %s; target all declared enemies instead.", kind, sp.Name))
+				return
+			}
+			if st.effectiveRelation[sp.SpeciesID] == "ally" {
+				addWarn(e, "target_species_id", fmt.Sprintf("SP %s is declared your ally.", sp.Name))
+			}
+		case e.DistortedNo != nil:
+			if *e.DistortedNo < 1 {
+				addErr(e, "distorted_no", "A distorted species number must be positive.")
+			}
+		default:
+			hasEnemy := false
+			for _, rel := range st.effectiveRelation {
+				if rel == "enemy" {
+					hasEnemy = true
+					break
+				}
+			}
+			if !hasEnemy {
+				addWarn(e, "target_species_id", fmt.Sprintf("You have no declared enemies, so %s all declared enemies has no targets.", kind))
+			}
+		}
+
+	case "hide":
+		sh, ok := st.resolveShipForPhase(phase, e.ShipIdx, e.ShipName)
+		if !ok {
+			addErr(e, "ship", "Hide requires one of your ships.")
+			return
+		}
+		if sh.existing != nil && sh.existing.StatusCode != enginemodel.OnSurface {
+			if phase == OrderPhaseCombat {
+				addErr(e, "ship", fmt.Sprintf("%s must be landed to hide.", sh.label))
+				return
+			}
+			addWarn(e, "ship", fmt.Sprintf("%s is not landed now; it must be landed when strikes run to hide.", sh.label))
+		}
+		if sh.sector != nil && *sh.sector != *st.battle {
+			addWarn(e, "ship", fmt.Sprintf("%s is not expected in the battle sector.", sh.label))
+		}
+	}
+}
+
+// presentInSector reports whether the species has a populated colony or a
+// ship in the sector when the phase's battles start, as the engine's
+// locations index counts them. certain is false when a ship's sector after
+// jumps cannot be predicted.
+func (st *orderValidationState) presentInSector(phase string, pos sectorPos) (present, certain bool) {
+	for _, col := range st.snap.colonies {
+		if col.IsPopulated && (sectorPos{x: col.X, y: col.Y, z: col.Z}) == pos {
+			return true, true
+		}
+	}
+	certain = true
+	for _, sh := range st.snap.ships {
+		transit := sh.StatusCode == enginemodel.ForcedJump || sh.StatusCode == enginemodel.JumpedInCombat
+		if phase == OrderPhaseCombat {
+			if !transit && (sectorPos{x: sh.X, y: sh.Y, z: sh.Z}) == pos {
+				return true, true
+			}
+			continue
+		}
+		if st.destroyedShips[sh.Idx] {
+			continue
+		}
+		sec := st.shipProjectedSector[sh.Idx]
+		if transit || sec == nil {
+			certain = false
+			continue
+		}
+		if *sec == pos {
+			return true, true
+		}
+	}
+	if phase == OrderPhaseStrikes {
+		for _, created := range st.createdShips {
+			if (sectorPos{x: created.x, y: created.y, z: created.z}) == pos {
+				return true, true
+			}
+		}
+	}
+	return false, certain
 }
 
 func validateFormattedOrdersWithParser(formatted FormattedOrders, addErr func(OrderEntry, string, string)) {

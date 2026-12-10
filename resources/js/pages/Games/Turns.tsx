@@ -2,6 +2,8 @@ import {
     ArrowLeftIcon,
     CheckCircleIcon,
     ClockIcon,
+    ExclamationTriangleIcon,
+    EyeIcon,
     ForwardIcon,
     LockClosedIcon,
     LockOpenIcon,
@@ -16,7 +18,7 @@ import { Heading, Subheading } from '@/components/catalyst/heading';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/catalyst/table';
 import { Text } from '@/components/catalyst/text';
 import AppLayout from '@/layouts/AppLayout';
-import type { Game, TurnStageView, TurnWorkflowState } from '@/types';
+import type { Game, OrderSubmissionStatus, TurnStageView, TurnWorkflowState } from '@/types';
 
 type GamesTurnsProps = {
     game: Game;
@@ -52,9 +54,23 @@ function stageBadgeLabel(status: TurnStageView['status']): string {
     }
 }
 
+function submissionBadge(sub: OrderSubmissionStatus): { color: 'emerald' | 'sky' | 'amber' | 'zinc'; label: string } {
+    switch (sub.status) {
+        case 'submitted':
+            return { color: 'emerald', label: `Submitted (Rev #${sub.revision_no})` };
+        case 'draft':
+            return { color: 'sky', label: 'Draft only (will use defaults)' };
+        case 'withdrawn':
+            return { color: 'amber', label: 'Withdrawn (will use defaults)' };
+        default:
+            return { color: 'zinc', label: 'Not started (will use defaults)' };
+    }
+}
+
 export default function Turns({ game, workflow }: GamesTurnsProps) {
     const currentTurnNo = workflow.current_turn?.turn_no ?? 0;
     const isLocked = workflow.active_run !== null;
+    const submittedCount = workflow.order_submissions.filter((s) => s.status === 'submitted').length;
 
     return (
         <AppLayout>
@@ -268,6 +284,80 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                             ))}
                         </ol>
                     </div>
+                </div>
+            )}
+
+            {workflow.current_turn && currentTurnNo > 0 && workflow.order_submissions.length > 0 && (
+                <div className="mt-6 rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                            <Subheading>Turn {currentTurnNo} Order Submissions</Subheading>
+                            <Text className="mt-1">
+                                {isLocked
+                                    ? 'Orders bound to this run. Species without an active submission run engine default orders.'
+                                    : 'Locking binds each species’ latest submitted revision. Everyone else runs engine default orders.'}
+                            </Text>
+                        </div>
+                        <Badge color={submittedCount === workflow.order_submissions.length ? 'emerald' : 'amber'}>
+                            {submittedCount}/{workflow.order_submissions.length} submitted
+                        </Badge>
+                    </div>
+                    <Table className="mt-4" dense>
+                        <TableHead>
+                            <TableRow>
+                                <TableHeader>Species</TableHeader>
+                                <TableHeader>Status</TableHeader>
+                                <TableHeader>Last Submitted</TableHeader>
+                                <TableHeader className="text-right">Orders</TableHeader>
+                                <TableHeader className="text-right">Warnings</TableHeader>
+                                <TableHeader />
+                            </TableRow>
+                        </TableHead>
+                        <TableBody>
+                            {workflow.order_submissions.map((sub) => (
+                                <TableRow key={sub.species_id}>
+                                    <TableCell>
+                                        <div className="font-medium">
+                                            #{sub.species_no} {sub.name}
+                                        </div>
+                                        {sub.user_name && (
+                                            <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                                                {sub.user_name}
+                                            </div>
+                                        )}
+                                    </TableCell>
+                                    <TableCell>
+                                        <Badge color={submissionBadge(sub).color}>{submissionBadge(sub).label}</Badge>
+                                    </TableCell>
+                                    <TableCell>{formatTimestamp(sub.submitted_at)}</TableCell>
+                                    <TableCell className="text-right tabular-nums">
+                                        {sub.status === 'submitted' ? sub.order_count : '—'}
+                                    </TableCell>
+                                    <TableCell className="text-right tabular-nums">
+                                        {sub.status !== 'submitted' ? (
+                                            '—'
+                                        ) : sub.warning_count > 0 ? (
+                                            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+                                                <ExclamationTriangleIcon className="size-3.5" />
+                                                {sub.warning_count}
+                                            </span>
+                                        ) : (
+                                            '0'
+                                        )}
+                                    </TableCell>
+                                    <TableCell className="text-right">
+                                        <Button
+                                            plain
+                                            href={`/games/${game.id}/turns/${currentTurnNo}/orders/${sub.species_id}`}
+                                        >
+                                            <EyeIcon />
+                                            Inspect
+                                        </Button>
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
                 </div>
             )}
 
