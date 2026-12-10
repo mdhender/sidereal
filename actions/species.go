@@ -19,6 +19,7 @@ import (
 var (
 	ErrGalaxyNotCommitted     = errors.New("commit the galaxy before assigning players to species")
 	ErrGameLaunched           = errors.New("game has already launched")
+	ErrTurnLocked             = errors.New("turn 0 is locked for processing")
 	ErrSpeciesNotFound        = errors.New("species not found in this game")
 	ErrSpeciesAlreadyAssigned = errors.New("species has already been assigned")
 	ErrSpeciesNotAssigned     = errors.New("species has not been assigned a homeworld yet")
@@ -395,7 +396,7 @@ func LoadSpeciesDetail(ctx context.Context, game *models.Game, species *models.S
 }
 
 func PreviewSpeciesAssignment(ctx context.Context, game *models.Game, species *models.Species, params PreviewSpeciesAssignmentParams) (*SpeciesAssignmentPreview, error) {
-	if err := checkAssignmentGameState(game); err != nil {
+	if err := checkAssignmentGameState(ctx, game); err != nil {
 		return nil, err
 	}
 
@@ -539,7 +540,7 @@ func PreviewSpeciesAssignment(ctx context.Context, game *models.Game, species *m
 }
 
 func AcceptSpeciesAssignment(ctx context.Context, game *models.Game, species *models.Species, params AcceptSpeciesAssignmentParams) error {
-	if err := checkAssignmentGameState(game); err != nil {
+	if err := checkAssignmentGameState(ctx, game); err != nil {
 		return err
 	}
 
@@ -847,6 +848,13 @@ func UpdateSpeciesProfile(ctx context.Context, game *models.Game, species *model
 	if game.IsLaunched() {
 		return ErrGameLaunched
 	}
+	locked, err := models.IsTurnZeroLocked(ctx, game.ID)
+	if err != nil {
+		return fmt.Errorf("check turn 0 lock: %w", err)
+	}
+	if locked {
+		return ErrTurnLocked
+	}
 	if species.GameID != game.ID {
 		return ErrSpeciesNotFound
 	}
@@ -933,12 +941,20 @@ func UpdateSpeciesProfile(ctx context.Context, game *models.Game, species *model
 	})
 }
 
-func checkAssignmentGameState(game *models.Game) error {
+func checkAssignmentGameState(ctx context.Context, game *models.Game) error {
 	if game.IsLaunched() {
 		return ErrGameLaunched
 	}
 	if !game.IsGalaxyCommitted() {
 		return ErrGalaxyNotCommitted
+	}
+
+	locked, err := models.IsTurnZeroLocked(ctx, game.ID)
+	if err != nil {
+		return fmt.Errorf("check turn 0 lock: %w", err)
+	}
+	if locked {
+		return ErrTurnLocked
 	}
 
 	return nil

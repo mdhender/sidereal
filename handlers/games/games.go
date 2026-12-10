@@ -164,6 +164,11 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	turnSummary, err := actions.LoadTurnSummary(r, &game)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	user := models.CurrentUser(r)
 	playerSpecies, err := actions.FindPlayerSpecies(r, game.ID, user.ID)
 	if err != nil {
@@ -181,6 +186,7 @@ func Show(r *web.Request) *web.Response {
 		"canManage":      canManage,
 		"availableUsers": availableUsers,
 		"galaxySummary":  galaxySummary,
+		"turnSummary":    turnSummary,
 		"playerSpecies":  playerSpecies,
 	})
 }

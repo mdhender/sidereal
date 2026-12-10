@@ -249,6 +249,86 @@ export type SpeciesAssignmentPreview = {
     shipyards: number;
 };
 
+export type Turn = {
+    id: number;
+    game_id: number;
+    turn_no: number;
+    order_deadline_at: string | null;
+    released_at: string | null;
+    created_at: string;
+    updated_at: string;
+};
+
+export type TurnRunStatus = 'running' | 'ready' | 'completed' | 'cancelled';
+
+export type TurnRun = {
+    id: number;
+    game_id: number;
+    turn_no: number;
+    run_no: number;
+    started_by: number | null;
+    seed: string;
+    engine_version: string;
+    stop_after_stage: string | null;
+    status: TurnRunStatus;
+    is_active: boolean;
+    started_at: string;
+    ended_at: string | null;
+    created_at: string;
+    updated_at: string;
+};
+
+export type TurnRunStep = {
+    id: number;
+    game_id: number;
+    turn_no: number;
+    run_no: number;
+    seq: number;
+    name: string;
+    output: string;
+    error: string | null;
+    started_at: string;
+    ended_at: string | null;
+    created_at: string;
+    updated_at: string;
+};
+
+export type TurnStageView = {
+    seq: number;
+    key: string;
+    label: string;
+    description: string;
+    status: 'completed' | 'next' | 'pending';
+    step: TurnRunStep | null;
+};
+
+export type TurnSummary = {
+    has_open_turn: boolean;
+    current_turn_no: number;
+    is_locked: boolean;
+    active_run_status: string;
+    completed_stages: number;
+    total_stages: number;
+    next_stage_label: string;
+    can_lock: boolean;
+    can_approve_release: boolean;
+};
+
+export type TurnWorkflowState = {
+    current_turn: Turn | null;
+    active_run: TurnRun | null;
+    stages: TurnStageView[];
+    completed_stages: number;
+    total_stages: number;
+    next_stage: TurnStageView | null;
+    can_lock: boolean;
+    can_advance: boolean;
+    can_approve_release: boolean;
+    can_unlock: boolean;
+    past_turns: Turn[];
+    past_runs: TurnRun[];
+};
+
 export type AuthProps = {
     user: User | null;
     impersonating: boolean;

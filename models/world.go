@@ -119,7 +119,7 @@ type WorldNampla struct {
 }
 
 func EditSpecies(game *Game, species *Species) auth.Ability[User] {
-	return func(_ context.Context, user *User) error {
+	return func(ctx context.Context, user *User) error {
 		if species.GameID != game.ID {
 			return auth.DenyAsNotFound()
 		}
@@ -128,6 +128,14 @@ func EditSpecies(game *Game, species *Species) auth.Ability[User] {
 		}
 		if game.IsLaunched() {
 			return auth.Deny("Species configuration is locked after the game launches.")
+		}
+
+		locked, err := IsTurnZeroLocked(ctx, game.ID)
+		if err != nil {
+			return err
+		}
+		if locked {
+			return auth.Deny("Species configuration is locked while Turn 0 is being processed.")
 		}
 
 		return nil

@@ -1,10 +1,4 @@
-import {
-    ArrowLeftIcon,
-    ArrowPathIcon,
-    CheckCircleIcon,
-    SparklesIcon,
-    XMarkIcon,
-} from '@heroicons/react/16/solid';
+import { ArrowLeftIcon, ArrowPathIcon, CheckCircleIcon, SparklesIcon, XMarkIcon } from '@heroicons/react/16/solid';
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import { type FormEvent, useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/catalyst/badge';
@@ -32,6 +26,7 @@ type GamesSpeciesProps = {
     unassignedPlayers: User[];
     unclaimedSystems: UnclaimedHomeSystem[];
     canAssign: boolean;
+    turnZeroLocked: boolean;
 };
 
 const STAR_TYPE_PREFIX: Record<number, string> = {
@@ -91,7 +86,14 @@ function coordKey(sys: { x: number; y: number; z: number }): string {
     return `${sys.x},${sys.y},${sys.z}`;
 }
 
-export default function Species({ game, species, unassignedPlayers, unclaimedSystems, canAssign }: GamesSpeciesProps) {
+export default function Species({
+    game,
+    species,
+    unassignedPlayers,
+    unclaimedSystems,
+    canAssign,
+    turnZeroLocked,
+}: GamesSpeciesProps) {
     const page = usePage();
     const flashedPreview = page.flash?.assignmentPreview as SpeciesAssignmentPreview | undefined;
 
@@ -225,9 +227,11 @@ export default function Species({ game, species, unassignedPlayers, unclaimedSys
                         <Badge color={canAssign ? 'emerald' : 'amber'}>
                             {game.launched_at
                                 ? 'Launched'
-                                : game.galaxy_committed_at
-                                  ? 'Ready for assignment'
-                                  : 'Galaxy not committed'}
+                                : turnZeroLocked
+                                  ? 'Turn 0 locked'
+                                  : game.galaxy_committed_at
+                                    ? 'Ready for assignment'
+                                    : 'Galaxy not committed'}
                         </Badge>
                     </div>
                     <Text className="mt-1">
@@ -409,12 +413,7 @@ export default function Species({ game, species, unassignedPlayers, unclaimedSys
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2">
-                            <Button
-                                type="button"
-                                color="emerald"
-                                disabled={accepting}
-                                onClick={handleAccept}
-                            >
+                            <Button type="button" color="emerald" disabled={accepting} onClick={handleAccept}>
                                 <CheckCircleIcon />
                                 {accepting ? 'Saving...' : 'Accept & Save'}
                             </Button>
@@ -462,8 +461,8 @@ export default function Species({ game, species, unassignedPlayers, unclaimedSys
                         <DescriptionList>
                             <DescriptionTerm>Required gas</DescriptionTerm>
                             <DescriptionDetails>
-                                {GAS_LABELS[preview.required_gas] ?? `G${preview.required_gas}`}{' '}
-                                ({preview.required_gas_min}%–{preview.required_gas_max}%)
+                                {GAS_LABELS[preview.required_gas] ?? `G${preview.required_gas}`} (
+                                {preview.required_gas_min}%–{preview.required_gas_max}%)
                             </DescriptionDetails>
 
                             <DescriptionTerm>Neutral gases</DescriptionTerm>

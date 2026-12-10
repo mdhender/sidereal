@@ -67,6 +67,8 @@ func Store(r *web.Request) *web.Response {
 			return web.Invalid("species", "Commit the galaxy before assigning players to species.")
 		case errors.Is(err, actions.ErrGameLaunched):
 			return web.Invalid("species", "Species assignments are locked after the game launches.")
+		case errors.Is(err, actions.ErrTurnLocked):
+			return web.Invalid("species", "Species assignments are locked while Turn 0 is being processed.")
 		case errors.Is(err, actions.ErrSpeciesNotFound):
 			return web.Abort(http.StatusNotFound)
 		case errors.Is(err, actions.ErrSpeciesAlreadyAssigned):

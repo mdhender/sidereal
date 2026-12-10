@@ -1,6 +1,14 @@
 import { Form, Link } from '@inertiajs/react';
 import AppLayout from '../../layouts/AppLayout';
-import { formatRole, type GalaxySummary, type Game, type GameMember, type Species, type User } from '../../types';
+import {
+    formatRole,
+    type GalaxySummary,
+    type Game,
+    type GameMember,
+    type Species,
+    type TurnSummary,
+    type User,
+} from '../../types';
 
 type GamesShowProps = {
     game: Game;
@@ -8,8 +16,44 @@ type GamesShowProps = {
     canManage: boolean;
     availableUsers: User[];
     galaxySummary: GalaxySummary;
+    turnSummary: TurnSummary;
     playerSpecies: Species | null;
 };
+
+function turnStatusLabel(summary: TurnSummary): string {
+    if (!summary.has_open_turn) {
+        return 'Waiting for galaxy';
+    }
+    if (summary.can_approve_release) {
+        return `Turn ${summary.current_turn_no} · Ready for review`;
+    }
+    if (summary.is_locked) {
+        return `Turn ${summary.current_turn_no} · Processing (${summary.completed_stages}/${summary.total_stages})`;
+    }
+    if (summary.current_turn_no === 0) {
+        return 'Turn 0 · Setup';
+    }
+    return `Turn ${summary.current_turn_no} · Open`;
+}
+
+function turnStatusDescription(game: Game, summary: TurnSummary): string {
+    if (!game.galaxy_committed_at) {
+        return 'Commit the galaxy before locking Turn 0 and starting turn processing.';
+    }
+    if (!summary.has_open_turn) {
+        return 'No open turn is currently available.';
+    }
+    if (summary.can_approve_release) {
+        return `All ${summary.total_stages} stages completed. Review results and approve & release Turn ${summary.current_turn_no + 1}.`;
+    }
+    if (summary.is_locked) {
+        return `Turn ${summary.current_turn_no} is locked. Next stage: ${summary.next_stage_label}.`;
+    }
+    if (summary.current_turn_no === 0) {
+        return 'Lock Turn 0 to freeze species setup and run the 7-stage turn processing sequence.';
+    }
+    return `Turn ${summary.current_turn_no} is open for players. Lock the turn when ready to process.`;
+}
 
 function galaxyStatusLabel(state: GalaxySummary['state']): string {
     switch (state) {
@@ -32,6 +76,7 @@ export default function Show({
     canManage,
     availableUsers,
     galaxySummary,
+    turnSummary,
     playerSpecies,
 }: GamesShowProps) {
     return (
@@ -113,7 +158,27 @@ export default function Show({
                 </div>
             )}
 
-            {playerSpecies && !game.launched_at && (
+            {canManage && (
+                <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 bg-white p-5">
+                    <div>
+                        <div className="flex items-center gap-2.5">
+                            <h2 className="text-base font-semibold text-slate-900">Turn Processing</h2>
+                            <span className="inline-block rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                                {turnStatusLabel(turnSummary)}
+                            </span>
+                        </div>
+                        <p className="mt-1 text-sm text-slate-600">{turnStatusDescription(game, turnSummary)}</p>
+                    </div>
+                    <Link
+                        href={`/games/${game.id}/turns`}
+                        className="rounded-md border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                        Manage Turns
+                    </Link>
+                </div>
+            )}
+
+            {playerSpecies && !game.launched_at && !turnSummary.is_locked && (
                 <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-emerald-200 bg-emerald-50 p-5">
                     <div>
                         <h2 className="text-base font-semibold text-emerald-950">Your Species</h2>
@@ -128,6 +193,28 @@ export default function Show({
                     >
                         Configure Species
                     </Link>
+                </div>
+            )}
+
+            {playerSpecies && !game.launched_at && turnSummary.is_locked && (
+                <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 p-5">
+                    <h2 className="text-base font-semibold text-amber-950">Your Species (Locked)</h2>
+                    <p className="mt-1 text-sm text-amber-800">
+                        Turn 0 is currently locked while the GM generates initial reports. Species configuration cannot
+                        be changed while Turn 0 is being processed.
+                    </p>
+                </div>
+            )}
+
+            {playerSpecies && game.launched_at && (
+                <div className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 p-5">
+                    <h2 className="text-base font-semibold text-emerald-950">
+                        Turn {turnSummary.current_turn_no} Active
+                    </h2>
+                    <p className="mt-1 text-sm text-emerald-800">
+                        Turn {turnSummary.current_turn_no} is open for Species #{playerSpecies.species_no}. Turn reports
+                        and order entry will appear here.
+                    </p>
                 </div>
             )}
 

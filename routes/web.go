@@ -17,6 +17,10 @@ import (
 	"app/handlers/gamegalaxytemplates"
 	"app/handlers/games"
 	"app/handlers/gamespecies"
+	"app/handlers/gameturnlocks"
+	"app/handlers/gameturnreleases"
+	"app/handlers/gameturns"
+	"app/handlers/gameturnstages"
 	"app/handlers/gameusers"
 	"app/handlers/impersonations"
 	"app/handlers/invitationacceptances"
@@ -71,6 +75,12 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/games/{game}/species/{species}/assignment", speciesassignments.Store).Name("games.species.assignment.store")
 		route.Get("/games/{game}/species/{species}/edit", gamespecies.Edit).Name("games.species.edit")
 		route.Patch("/games/{game}/species/{species}", gamespecies.Update).Name("games.species.update")
+
+		route.Get("/games/{game}/turns", gameturns.Show).Name("games.turns.show")
+		route.Post("/games/{game}/turns/lock", gameturnlocks.Store).Name("games.turns.lock.store")
+		route.Delete("/games/{game}/turns/lock", gameturnlocks.Destroy).Name("games.turns.lock.destroy")
+		route.Post("/games/{game}/turns/stages", gameturnstages.Store).Name("games.turns.stages.store")
+		route.Post("/games/{game}/turns/release", gameturnreleases.Store).Name("games.turns.release.store")
 
 		route.Get("/admin", admindashboard.Show).Name("admin.show")
 		route.Get("/admin/users", adminusers.Index).Name("admin.users.index")

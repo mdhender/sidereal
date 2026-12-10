@@ -78,12 +78,18 @@ func Index(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	turnZeroLocked, err := models.IsTurnZeroLocked(r, game.ID)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Games/Species", inertia.Props{
 		"game":              game,
 		"species":           roster,
 		"unassignedPlayers": unassignedPlayers,
 		"unclaimedSystems":  unclaimedSystems,
-		"canAssign":         game.IsGalaxyCommitted() && !game.IsLaunched(),
+		"canAssign":         game.IsGalaxyCommitted() && !game.IsLaunched() && !turnZeroLocked,
+		"turnZeroLocked":    turnZeroLocked,
 	})
 }
 
@@ -154,6 +160,8 @@ func Update(r *web.Request) *web.Response {
 		switch {
 		case errors.Is(err, actions.ErrGameLaunched):
 			return web.Invalid("name", "Species configuration is locked after the game launches.")
+		case errors.Is(err, actions.ErrTurnLocked):
+			return web.Invalid("name", "Species configuration is locked while Turn 0 is being processed.")
 		case errors.Is(err, actions.ErrSpeciesNotFound):
 			return web.Abort(http.StatusNotFound)
 		case errors.Is(err, actions.ErrSpeciesNotAssigned):
