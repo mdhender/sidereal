@@ -577,7 +577,7 @@ func (f *finishPhase) updateContacts(sp *model.Species) {
 				continue
 			}
 			if alienIsVisible(f.w, b.X, b.Y, b.Z, sp, f.w.SpeciesByNumber(b.S)) {
-				model.SetSpeciesBit(&sp.Contact, b.S)
+				f.w.RecordContact(sp, b.S, model.ContactSector)
 			}
 		}
 	}

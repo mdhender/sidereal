@@ -224,6 +224,8 @@ func cloneWorld(w *model.World) *model.World {
 	c.Locations = slices.Clone(w.Locations)
 	c.Transactions = slices.Clone(w.Transactions)
 	c.Messages = maps.Clone(w.Messages)
+	c.SystemVisits = slices.Clone(w.SystemVisits)
+	c.SpeciesContacts = slices.Clone(w.SpeciesContacts)
 	c.Resolve()
 	return &c
 }

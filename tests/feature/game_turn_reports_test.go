@@ -216,12 +216,16 @@ func TestTurnReportAuthorizationAndVisibility(t *testing.T) {
 	client.ActingAs(&player1).Get(turn1ReportPath).AssertForbidden()
 
 	// Simulate a Turn 1 tech increase (+1 ML) and verify temporal history and delta reporting.
-	if _, err := db.Table("world_species_techs").
-		WhereEq("game_id", game.ID).
-		WhereEq("species_id", sp1.ID).
-		WhereEq("tech", models.TechML).
-		WhereEq("turn_no", 1).
-		Update(client.Context(), db.Values{"level": 11}); err != nil {
+	if err := db.Table("world_species_techs").Insert(client.Context(), db.Values{
+		"game_id":    game.ID,
+		"species_id": sp1.ID,
+		"tech":       models.TechML,
+		"turn_no":    1,
+		"level":      11,
+		"init_level": 10,
+		"knowledge":  0,
+		"eps":        0,
+	}); err != nil {
 		t.Fatal(err)
 	}
 

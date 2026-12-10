@@ -103,10 +103,7 @@ func LoadGalaxyState(ctx context.Context, game *models.Game) (GalaxySummary, []G
 		summary.TurnZeroReleased = turnZero.ReleasedAt != nil
 	}
 
-	worldGalaxy, err := db.Table("world_galaxies").
-		WhereEq("game_id", game.ID).
-		WhereEq("turn_no", 0).
-		First[models.WorldGalaxy](ctx)
+	worldGalaxy, err := selectOneAsOf[models.WorldGalaxy](ctx, tableWorldGalaxies, game.ID, 0, nil)
 	if err != nil && !db.IsNotFound(err) {
 		return GalaxySummary{}, nil, fmt.Errorf("load world galaxy: %w", err)
 	}
@@ -124,27 +121,12 @@ func LoadGalaxyState(ctx context.Context, game *models.Game) (GalaxySummary, []G
 		return GalaxySummary{}, nil, fmt.Errorf("load world systems: %w", err)
 	}
 
-	planets, err := db.Table("world_planets").
-		WhereEq("game_id", game.ID).
-		WhereEq("turn_no", 0).
-		OrderBy("x").
-		OrderBy("y").
-		OrderBy("z").
-		OrderBy("orbit").
-		Get[models.WorldPlanet](ctx)
+	planets, err := selectAsOf[models.WorldPlanet](ctx, tableWorldPlanets, game.ID, 0, nil, "x", "y", "z", "orbit")
 	if err != nil {
 		return GalaxySummary{}, nil, fmt.Errorf("load world planets: %w", err)
 	}
 
-	planetGases, err := db.Table("world_planet_gases").
-		WhereEq("game_id", game.ID).
-		WhereEq("turn_no", 0).
-		OrderBy("x").
-		OrderBy("y").
-		OrderBy("z").
-		OrderBy("orbit").
-		OrderBy("slot").
-		Get[models.WorldPlanetGas](ctx)
+	planetGases, err := selectAsOf[models.WorldPlanetGas](ctx, tableWorldPlanetGases, game.ID, 0, nil, "x", "y", "z", "orbit", "slot")
 	if err != nil {
 		return GalaxySummary{}, nil, fmt.Errorf("load world planet gases: %w", err)
 	}

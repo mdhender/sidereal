@@ -230,3 +230,127 @@ type WorldTemplatePlanetGas struct {
 	Gas        int   `json:"gas"`
 	Percent    int   `json:"percent"`
 }
+
+type WorldSpeciesAlly struct {
+	GameID    int64 `json:"game_id"`
+	SpeciesID int64 `json:"species_id"`
+	AllyID    int64 `json:"ally_id"`
+	TurnNo    int   `json:"turn_no"`
+	IsActive  bool  `json:"is_active"`
+}
+
+type WorldSpeciesEnemy struct {
+	GameID    int64 `json:"game_id"`
+	SpeciesID int64 `json:"species_id"`
+	EnemyID   int64 `json:"enemy_id"`
+	TurnNo    int   `json:"turn_no"`
+	IsActive  bool  `json:"is_active"`
+}
+
+type WorldNamplaItem struct {
+	GameID    int64 `json:"game_id"`
+	SpeciesID int64 `json:"species_id"`
+	Idx       int   `json:"idx"`
+	Item      int   `json:"item"`
+	TurnNo    int   `json:"turn_no"`
+	Quantity  int   `json:"quantity"`
+}
+
+type WorldShip struct {
+	GameID             int64  `json:"game_id"`
+	SpeciesID          int64  `json:"species_id"`
+	Idx                int    `json:"idx"`
+	TurnNo             int    `json:"turn_no"`
+	Name               string `json:"name"`
+	X                  int    `json:"x"`
+	Y                  int    `json:"y"`
+	Z                  int    `json:"z"`
+	PN                 int    `json:"pn"`
+	Status             int    `json:"status"`
+	ShipType           int    `json:"ship_type"`
+	DestX              int    `json:"dest_x"`
+	DestY              int    `json:"dest_y"`
+	DestZ              int    `json:"dest_z"`
+	JustJumped         int    `json:"just_jumped"`
+	ArrivedViaWormhole int    `json:"arrived_via_wormhole"`
+	Class              int    `json:"class"`
+	Tonnage            int    `json:"tonnage"`
+	Age                int    `json:"age"`
+	RemainingCost      int    `json:"remaining_cost"`
+	LoadingPoint       int    `json:"loading_point"`
+	UnloadingPoint     int    `json:"unloading_point"`
+	Special            int    `json:"special"`
+}
+
+type WorldShipItem struct {
+	GameID    int64 `json:"game_id"`
+	SpeciesID int64 `json:"species_id"`
+	Idx       int   `json:"idx"`
+	Item      int   `json:"item"`
+	TurnNo    int   `json:"turn_no"`
+	Quantity  int   `json:"quantity"`
+}
+
+type WorldSpeciesLog struct {
+	GameID    int64  `json:"game_id"`
+	SpeciesID int64  `json:"species_id"`
+	TurnNo    int    `json:"turn_no"`
+	Text      string `json:"text"`
+}
+
+type WorldMessage struct {
+	GameID int64  `json:"game_id"`
+	Number int    `json:"number"`
+	TurnNo int    `json:"turn_no"`
+	Text   string `json:"text"`
+}
+
+type WorldTransaction struct {
+	GameID    int64  `json:"game_id"`
+	TurnNo    int    `json:"turn_no"`
+	Seq       int    `json:"seq"`
+	Type      int    `json:"type"`
+	Donor     int    `json:"donor"`
+	Recipient int    `json:"recipient"`
+	Value     int    `json:"value"`
+	X         int    `json:"x"`
+	Y         int    `json:"y"`
+	Z         int    `json:"z"`
+	PN        int    `json:"pn"`
+	Number1   int    `json:"number1"`
+	Name1     string `json:"name1"`
+	Number2   int    `json:"number2"`
+	Name2     string `json:"name2"`
+	Number3   int    `json:"number3"`
+	Name3     string `json:"name3"`
+}
+
+type WorldLocation struct {
+	GameID    int64 `json:"game_id"`
+	TurnNo    int   `json:"turn_no"`
+	Seq       int   `json:"seq"`
+	SpeciesID int64 `json:"species_id"`
+	X         int   `json:"x"`
+	Y         int   `json:"y"`
+	Z         int   `json:"z"`
+}
+
+type KnowledgeSystemVisit struct {
+	GameID    int64  `json:"game_id"`
+	SpeciesID int64  `json:"species_id"`
+	X         int    `json:"x"`
+	Y         int    `json:"y"`
+	Z         int    `json:"z"`
+	TurnNo    int    `json:"turn_no"`
+	Seq       int    `json:"seq"`
+	Source    string `json:"source"`
+}
+
+type KnowledgeSpeciesContact struct {
+	GameID    int64  `json:"game_id"`
+	SpeciesID int64  `json:"species_id"`
+	ContactID int64  `json:"contact_id"`
+	TurnNo    int    `json:"turn_no"`
+	Seq       int    `json:"seq"`
+	Source    string `json:"source"`
+}

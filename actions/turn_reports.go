@@ -232,10 +232,7 @@ func ListReportableSpecies(ctx context.Context, gameID int64, turnNo int) ([]Rep
 		return []ReportSpeciesLink{}, nil
 	}
 
-	worldRows, err := db.Table("world_species").
-		WhereEq("game_id", gameID).
-		WhereEq("turn_no", turnNo).
-		Get[models.WorldSpecies](ctx)
+	worldRows, err := selectAsOf[models.WorldSpecies](ctx, tableWorldSpecies, gameID, turnNo, nil)
 	if err != nil {
 		return nil, fmt.Errorf("load world species for turn %d: %w", turnNo, err)
 	}
@@ -282,11 +279,8 @@ func LoadTurnReport(ctx context.Context, game *models.Game, turn *models.Turn, s
 		return TurnReport{}, ErrTurnReportNotReady
 	}
 
-	ws, err := db.Table("world_species").
-		WhereEq("game_id", game.ID).
-		WhereEq("species_id", species.ID).
-		WhereEq("turn_no", turn.TurnNo).
-		First[models.WorldSpecies](ctx)
+	speciesFilter := []asOfFilter{{column: "species_id", value: species.ID}}
+	ws, err := selectOneAsOf[models.WorldSpecies](ctx, tableWorldSpecies, game.ID, turn.TurnNo, speciesFilter)
 	if err != nil {
 		if db.IsNotFound(err) {
 			return TurnReport{}, ErrSpeciesNotFound
@@ -302,44 +296,38 @@ func LoadTurnReport(ctx context.Context, game *models.Game, turn *models.Turn, s
 		return TurnReport{}, err
 	}
 
-	neutralRows, err := db.Table("world_species_neutral_gases").
-		WhereEq("game_id", game.ID).
-		WhereEq("species_id", species.ID).
-		WhereEq("turn_no", turn.TurnNo).
-		OrderBy("slot").
-		Get[models.WorldSpeciesNeutralGas](ctx)
+	neutralRows, err := selectAsOf[models.WorldSpeciesNeutralGas](ctx, tableWorldSpeciesNeutralGases, game.ID, turn.TurnNo, speciesFilter, "slot")
 	if err != nil {
 		return TurnReport{}, fmt.Errorf("load neutral gases: %w", err)
 	}
 	neutralCodes := make([]string, 0, len(neutralRows))
 	for _, g := range neutralRows {
+		if g.Gas == 0 {
+			continue
+		}
 		neutralCodes = append(neutralCodes, formatGasCode(g.Gas))
 	}
 
-	poisonRows, err := db.Table("world_species_poison_gases").
-		WhereEq("game_id", game.ID).
-		WhereEq("species_id", species.ID).
-		WhereEq("turn_no", turn.TurnNo).
-		OrderBy("slot").
-		Get[models.WorldSpeciesPoisonGas](ctx)
+	poisonRows, err := selectAsOf[models.WorldSpeciesPoisonGas](ctx, tableWorldSpeciesPoisonGases, game.ID, turn.TurnNo, speciesFilter, "slot")
 	if err != nil {
 		return TurnReport{}, fmt.Errorf("load poison gases: %w", err)
 	}
 	poisonCodes := make([]string, 0, len(poisonRows))
 	poisonSet := make(map[int]bool, len(poisonRows))
 	for _, g := range poisonRows {
+		if g.Gas == 0 {
+			continue
+		}
 		poisonCodes = append(poisonCodes, formatGasCode(g.Gas))
 		poisonSet[g.Gas] = true
 	}
 
-	homePlanet, err := db.Table("world_planets").
-		WhereEq("game_id", game.ID).
-		WhereEq("x", ws.X).
-		WhereEq("y", ws.Y).
-		WhereEq("z", ws.Z).
-		WhereEq("orbit", ws.PN).
-		WhereEq("turn_no", turn.TurnNo).
-		First[models.WorldPlanet](ctx)
+	homePlanet, err := selectOneAsOf[models.WorldPlanet](ctx, tableWorldPlanets, game.ID, turn.TurnNo, []asOfFilter{
+		{column: "x", value: ws.X},
+		{column: "y", value: ws.Y},
+		{column: "z", value: ws.Z},
+		{column: "orbit", value: ws.PN},
+	})
 	if err != nil {
 		return TurnReport{}, fmt.Errorf("load homeworld planet: %w", err)
 	}
@@ -406,13 +394,10 @@ func LoadPlayerTurnHistory(ctx context.Context, game *models.Game, species *mode
 		return []PlayerTurnReportSummary{}, nil
 	}
 
+	speciesFilter := []asOfFilter{{column: "species_id", value: species.ID}}
 	summaries := make([]PlayerTurnReportSummary, 0, len(releasedTurns))
 	for _, turn := range releasedTurns {
-		ws, err := db.Table("world_species").
-			WhereEq("game_id", game.ID).
-			WhereEq("species_id", species.ID).
-			WhereEq("turn_no", turn.TurnNo).
-			First[models.WorldSpecies](ctx)
+		ws, err := selectOneAsOf[models.WorldSpecies](ctx, tableWorldSpecies, game.ID, turn.TurnNo, speciesFilter)
 		if err != nil {
 			if db.IsNotFound(err) {
 				continue
@@ -428,27 +413,24 @@ func LoadPlayerTurnHistory(ctx context.Context, game *models.Game, species *mode
 			return nil, err
 		}
 
-		poisonRows, err := db.Table("world_species_poison_gases").
-			WhereEq("game_id", game.ID).
-			WhereEq("species_id", species.ID).
-			WhereEq("turn_no", turn.TurnNo).
-			Get[models.WorldSpeciesPoisonGas](ctx)
+		poisonRows, err := selectAsOf[models.WorldSpeciesPoisonGas](ctx, tableWorldSpeciesPoisonGases, game.ID, turn.TurnNo, speciesFilter)
 		if err != nil {
 			return nil, fmt.Errorf("load poison gases for turn %d: %w", turn.TurnNo, err)
 		}
 		poisonSet := make(map[int]bool, len(poisonRows))
 		for _, g := range poisonRows {
+			if g.Gas == 0 {
+				continue
+			}
 			poisonSet[g.Gas] = true
 		}
 
-		homePlanet, err := db.Table("world_planets").
-			WhereEq("game_id", game.ID).
-			WhereEq("x", ws.X).
-			WhereEq("y", ws.Y).
-			WhereEq("z", ws.Z).
-			WhereEq("orbit", ws.PN).
-			WhereEq("turn_no", turn.TurnNo).
-			First[models.WorldPlanet](ctx)
+		homePlanet, err := selectOneAsOf[models.WorldPlanet](ctx, tableWorldPlanets, game.ID, turn.TurnNo, []asOfFilter{
+			{column: "x", value: ws.X},
+			{column: "y", value: ws.Y},
+			{column: "z", value: ws.Z},
+			{column: "orbit", value: ws.PN},
+		})
 		if err != nil {
 			return nil, fmt.Errorf("load home planet for turn %d: %w", turn.TurnNo, err)
 		}
@@ -507,11 +489,9 @@ func ComputeLSN(
 }
 
 func loadSpeciesTechLevelsAndDeltas(ctx context.Context, gameID, speciesID int64, turnNo int) (SpeciesTechLevels, SpeciesTechLevels, error) {
-	rows, err := db.Table("world_species_techs").
-		WhereEq("game_id", gameID).
-		WhereEq("species_id", speciesID).
-		WhereEq("turn_no", turnNo).
-		Get[models.WorldSpeciesTech](ctx)
+	rows, err := selectAsOf[models.WorldSpeciesTech](ctx, tableWorldSpeciesTechs, gameID, turnNo, []asOfFilter{
+		{column: "species_id", value: speciesID},
+	})
 	if err != nil {
 		return SpeciesTechLevels{}, SpeciesTechLevels{}, fmt.Errorf("load species techs: %w", err)
 	}
@@ -521,7 +501,10 @@ func loadSpeciesTechLevelsAndDeltas(ctx context.Context, gameID, speciesID int64
 		deltas SpeciesTechLevels
 	)
 	for _, row := range rows {
-		delta := row.Level - row.InitLevel
+		delta := 0
+		if row.TurnNo == turnNo {
+			delta = row.Level - row.InitLevel
+		}
 		switch row.Tech {
 		case models.TechMI:
 			techs.MI = row.Level
@@ -696,45 +679,40 @@ func loadTurnReportColonies(
 	homePlanet models.WorldPlanet,
 	poisonSet map[int]bool,
 ) ([]TurnReportColony, error) {
-	namplas, err := db.Table("world_namplas").
-		WhereEq("game_id", gameID).
-		WhereEq("species_id", speciesID).
-		WhereEq("turn_no", turnNo).
-		OrderBy("idx").
-		Get[models.WorldNampla](ctx)
+	namplas, err := selectAsOf[models.WorldNampla](ctx, tableWorldNamplas, gameID, turnNo, []asOfFilter{
+		{column: "species_id", value: speciesID},
+	}, "idx")
 	if err != nil {
 		return nil, fmt.Errorf("load species namplas: %w", err)
 	}
 
 	colonies := make([]TurnReportColony, 0, len(namplas))
 	for _, n := range namplas {
-		planet, err := db.Table("world_planets").
-			WhereEq("game_id", gameID).
-			WhereEq("x", n.X).
-			WhereEq("y", n.Y).
-			WhereEq("z", n.Z).
-			WhereEq("orbit", n.PN).
-			WhereEq("turn_no", turnNo).
-			First[models.WorldPlanet](ctx)
+		if n.PN == 99 {
+			continue
+		}
+
+		planetFilter := []asOfFilter{
+			{column: "x", value: n.X},
+			{column: "y", value: n.Y},
+			{column: "z", value: n.Z},
+			{column: "orbit", value: n.PN},
+		}
+		planet, err := selectOneAsOf[models.WorldPlanet](ctx, tableWorldPlanets, gameID, turnNo, planetFilter)
 		if err != nil {
 			return nil, fmt.Errorf("load colony planet (%d,%d,%d #%d): %w", n.X, n.Y, n.Z, n.PN, err)
 		}
 
-		gasRows, err := db.Table("world_planet_gases").
-			WhereEq("game_id", gameID).
-			WhereEq("x", n.X).
-			WhereEq("y", n.Y).
-			WhereEq("z", n.Z).
-			WhereEq("orbit", n.PN).
-			WhereEq("turn_no", turnNo).
-			OrderBy("slot").
-			Get[models.WorldPlanetGas](ctx)
+		gasRows, err := selectAsOf[models.WorldPlanetGas](ctx, tableWorldPlanetGases, gameID, turnNo, planetFilter, "slot")
 		if err != nil {
 			return nil, fmt.Errorf("load colony planet gases: %w", err)
 		}
 
 		gases := make([]TurnReportPlanetGas, 0, len(gasRows))
 		for _, g := range gasRows {
+			if g.Gas == 0 && g.Percent == 0 {
+				continue
+			}
 			gases = append(gases, TurnReportPlanetGas{
 				Slot:    g.Slot,
 				Gas:     g.Gas,

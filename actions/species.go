@@ -13,6 +13,7 @@ import (
 	"go.laravel.com/model"
 
 	"app/engine/galaxy"
+	enginemodel "app/engine/model"
 	"app/models"
 )
 
@@ -140,10 +141,7 @@ func LoadGameSpeciesOverview(ctx context.Context, game *models.Game) ([]SpeciesR
 		return nil, nil, nil, fmt.Errorf("load game species: %w", err)
 	}
 
-	worldSpeciesRows, err := db.Table("world_species").
-		WhereEq("game_id", game.ID).
-		WhereEq("turn_no", 0).
-		Get[models.WorldSpecies](ctx)
+	worldSpeciesRows, err := selectAsOf[models.WorldSpecies](ctx, tableWorldSpecies, game.ID, 0, nil)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("load world species: %w", err)
 	}
@@ -156,36 +154,31 @@ func LoadGameSpeciesOverview(ctx context.Context, game *models.Game) ([]SpeciesR
 		}
 	}
 
-	neutralRows, err := db.Table("world_species_neutral_gases").
-		WhereEq("game_id", game.ID).
-		WhereEq("turn_no", 0).
-		OrderBy("slot").
-		Get[models.WorldSpeciesNeutralGas](ctx)
+	neutralRows, err := selectAsOf[models.WorldSpeciesNeutralGas](ctx, tableWorldSpeciesNeutralGases, game.ID, 0, nil, "slot")
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("load neutral gases: %w", err)
 	}
 	neutralByID := make(map[int64][]int, len(speciesList))
 	for _, g := range neutralRows {
+		if g.Gas == 0 {
+			continue
+		}
 		neutralByID[g.SpeciesID] = append(neutralByID[g.SpeciesID], g.Gas)
 	}
 
-	poisonRows, err := db.Table("world_species_poison_gases").
-		WhereEq("game_id", game.ID).
-		WhereEq("turn_no", 0).
-		OrderBy("slot").
-		Get[models.WorldSpeciesPoisonGas](ctx)
+	poisonRows, err := selectAsOf[models.WorldSpeciesPoisonGas](ctx, tableWorldSpeciesPoisonGases, game.ID, 0, nil, "slot")
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("load poison gases: %w", err)
 	}
 	poisonByID := make(map[int64][]int, len(speciesList))
 	for _, g := range poisonRows {
+		if g.Gas == 0 {
+			continue
+		}
 		poisonByID[g.SpeciesID] = append(poisonByID[g.SpeciesID], g.Gas)
 	}
 
-	techRows, err := db.Table("world_species_techs").
-		WhereEq("game_id", game.ID).
-		WhereEq("turn_no", 0).
-		Get[models.WorldSpeciesTech](ctx)
+	techRows, err := selectAsOf[models.WorldSpeciesTech](ctx, tableWorldSpeciesTechs, game.ID, 0, nil)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("load species techs: %w", err)
 	}
@@ -209,11 +202,9 @@ func LoadGameSpeciesOverview(ctx context.Context, game *models.Game) ([]SpeciesR
 		techsByID[t.SpeciesID] = levels
 	}
 
-	namplaRows, err := db.Table("world_namplas").
-		WhereEq("game_id", game.ID).
-		WhereEq("idx", 0).
-		WhereEq("turn_no", 0).
-		Get[models.WorldNampla](ctx)
+	namplaRows, err := selectAsOf[models.WorldNampla](ctx, tableWorldNamplas, game.ID, 0, []asOfFilter{
+		{column: "idx", value: 0},
+	})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("load homeworld namplas: %w", err)
 	}
@@ -347,27 +338,17 @@ func LoadSpeciesDetail(ctx context.Context, game *models.Game, species *models.S
 		return nil, nil, fmt.Errorf("load home system: %w", err)
 	}
 
-	planets, err := db.Table("world_planets").
-		WhereEq("game_id", game.ID).
-		WhereEq("x", item.X).
-		WhereEq("y", item.Y).
-		WhereEq("z", item.Z).
-		WhereEq("turn_no", 0).
-		OrderBy("orbit").
-		Get[models.WorldPlanet](ctx)
+	sysFilter := []asOfFilter{
+		{column: "x", value: item.X},
+		{column: "y", value: item.Y},
+		{column: "z", value: item.Z},
+	}
+	planets, err := selectAsOf[models.WorldPlanet](ctx, tableWorldPlanets, game.ID, 0, sysFilter, "orbit")
 	if err != nil {
 		return nil, nil, fmt.Errorf("load home system planets: %w", err)
 	}
 
-	gases, err := db.Table("world_planet_gases").
-		WhereEq("game_id", game.ID).
-		WhereEq("x", item.X).
-		WhereEq("y", item.Y).
-		WhereEq("z", item.Z).
-		WhereEq("turn_no", 0).
-		OrderBy("orbit").
-		OrderBy("slot").
-		Get[models.WorldPlanetGas](ctx)
+	gases, err := selectAsOf[models.WorldPlanetGas](ctx, tableWorldPlanetGases, game.ID, 0, sysFilter, "orbit", "slot")
 	if err != nil {
 		return nil, nil, fmt.Errorf("load home system gases: %w", err)
 	}
@@ -582,18 +563,16 @@ func AcceptSpeciesAssignment(ctx context.Context, game *models.Game, species *mo
 			return ErrHomeSystemUnavailable
 		}
 
-		planetCount, err := db.Table("world_planets").
-			WhereEq("game_id", game.ID).
-			WhereEq("x", params.X).
-			WhereEq("y", params.Y).
-			WhereEq("z", params.Z).
-			WhereEq("turn_no", 0).
-			Count(ctx)
+		systemPlanets, err := selectAsOf[models.WorldPlanet](ctx, tableWorldPlanets, game.ID, 0, []asOfFilter{
+			{column: "x", value: params.X},
+			{column: "y", value: params.Y},
+			{column: "z", value: params.Z},
+		})
 		if err != nil {
 			return fmt.Errorf("count system planets: %w", err)
 		}
 
-		tplPlanets, err := loadEngineTemplatePlanets(ctx, game.ID, int(planetCount))
+		tplPlanets, err := loadEngineTemplatePlanets(ctx, game.ID, len(systemPlanets))
 		if err != nil {
 			return err
 		}
@@ -778,7 +757,7 @@ func AcceptSpeciesAssignment(ctx context.Context, game *models.Game, species *mo
 			"z":          params.Z,
 			"turn_no":    0,
 			"seq":        int(visitCount) + 1,
-			"source":     "setup",
+			"source":     string(enginemodel.VisitSetup),
 		}); err != nil {
 			return fmt.Errorf("insert home system visit: %w", err)
 		}
@@ -863,11 +842,9 @@ func UpdateSpeciesProfile(ctx context.Context, game *models.Game, species *model
 	}
 
 	return db.Transaction(ctx, func(ctx context.Context) error {
-		ws, err := db.Table("world_species").
-			WhereEq("game_id", game.ID).
-			WhereEq("species_id", species.ID).
-			WhereEq("turn_no", 0).
-			First[models.WorldSpecies](ctx)
+		ws, err := selectOneAsOf[models.WorldSpecies](ctx, tableWorldSpecies, game.ID, 0, []asOfFilter{
+			{column: "species_id", value: species.ID},
+		})
 		if err != nil {
 			if db.IsNotFound(err) {
 				return ErrSpeciesNotFound
@@ -878,10 +855,7 @@ func UpdateSpeciesProfile(ctx context.Context, game *models.Game, species *model
 			return ErrSpeciesNotAssigned
 		}
 
-		existingNames, err := db.Table("world_species").
-			WhereEq("game_id", game.ID).
-			WhereEq("turn_no", 0).
-			Get[models.WorldSpecies](ctx)
+		existingNames, err := selectAsOf[models.WorldSpecies](ctx, tableWorldSpecies, game.ID, 0, nil)
 		if err != nil {
 			return fmt.Errorf("check species name uniqueness: %w", err)
 		}
@@ -968,11 +942,9 @@ func checkSpeciesAssignable(ctx context.Context, gameID int64, species *models.S
 		return models.WorldSpecies{}, ErrSpeciesAlreadyAssigned
 	}
 
-	ws, err := db.Table("world_species").
-		WhereEq("game_id", gameID).
-		WhereEq("species_id", species.ID).
-		WhereEq("turn_no", 0).
-		First[models.WorldSpecies](ctx)
+	ws, err := selectOneAsOf[models.WorldSpecies](ctx, tableWorldSpecies, gameID, 0, []asOfFilter{
+		{column: "species_id", value: species.ID},
+	})
 	if err != nil {
 		if db.IsNotFound(err) {
 			return models.WorldSpecies{}, ErrSpeciesNotFound
@@ -1018,10 +990,7 @@ func checkPlayerAssignable(ctx context.Context, gameID, userID int64) (models.Us
 }
 
 func loadClaimedHomeCoords(ctx context.Context, gameID int64) (map[systemCoord]bool, error) {
-	rows, err := db.Table("world_species").
-		WhereEq("game_id", gameID).
-		WhereEq("turn_no", 0).
-		Get[models.WorldSpecies](ctx)
+	rows, err := selectAsOf[models.WorldSpecies](ctx, tableWorldSpecies, gameID, 0, nil)
 	if err != nil {
 		return nil, fmt.Errorf("load claimed home coords: %w", err)
 	}
@@ -1051,10 +1020,7 @@ func loadUnclaimedHomeSystems(ctx context.Context, gameID int64, claimed map[sys
 		return []UnclaimedHomeSystem{}, nil
 	}
 
-	planets, err := db.Table("world_planets").
-		WhereEq("game_id", gameID).
-		WhereEq("turn_no", 0).
-		Get[models.WorldPlanet](ctx)
+	planets, err := selectAsOf[models.WorldPlanet](ctx, tableWorldPlanets, gameID, 0, nil)
 	if err != nil {
 		return nil, fmt.Errorf("load system planet counts: %w", err)
 	}
@@ -1135,11 +1101,9 @@ func loadEngineTemplatePlanets(ctx context.Context, gameID int64, numPlanets int
 }
 
 func loadSpeciesStartingEconomyTechs(ctx context.Context, gameID, speciesID int64) (int, int, error) {
-	rows, err := db.Table("world_species_techs").
-		WhereEq("game_id", gameID).
-		WhereEq("species_id", speciesID).
-		WhereEq("turn_no", 0).
-		Get[models.WorldSpeciesTech](ctx)
+	rows, err := selectAsOf[models.WorldSpeciesTech](ctx, tableWorldSpeciesTechs, gameID, 0, []asOfFilter{
+		{column: "species_id", value: speciesID},
+	})
 	if err != nil {
 		return 0, 0, fmt.Errorf("load species techs: %w", err)
 	}

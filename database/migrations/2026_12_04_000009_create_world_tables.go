@@ -319,6 +319,19 @@ func createWorldTables(ctx context.Context) error {
 		return err
 	}
 
+	if err := schema.Create(ctx, "world_species_logs", func(table *schema.Blueprint) {
+		table.ForeignID("game_id")
+		table.ForeignID("species_id")
+		table.Integer("turn_no")
+		table.Text("text")
+
+		table.Primary("game_id", "species_id", "turn_no")
+		table.Foreign("game_id", "species_id").References("species", "game_id", "id").CascadeOnDelete()
+		table.Foreign("game_id", "turn_no").References("turns", "game_id", "turn_no").CascadeOnDelete()
+	}); err != nil {
+		return err
+	}
+
 	if err := schema.Create(ctx, "world_messages", func(table *schema.Blueprint) {
 		table.ForeignID("game_id")
 		table.Integer("number")

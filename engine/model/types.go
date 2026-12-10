@@ -156,6 +156,42 @@ type Transaction struct {
 	Name3            string
 }
 
+// VisitSource records how a species first visited a star system.
+type VisitSource string
+
+const (
+	VisitSetup    VisitSource = "setup"
+	VisitJump     VisitSource = "jump"
+	VisitMishap   VisitSource = "mishap"
+	VisitMove     VisitSource = "move"
+	VisitWormhole VisitSource = "wormhole"
+	VisitOrder    VisitSource = "visited"
+	VisitName     VisitSource = "name"
+)
+
+// ContactSource records how a species first met another species.
+type ContactSource string
+
+const (
+	ContactSector ContactSource = "sector"
+	ContactCombat ContactSource = "combat"
+)
+
+// SystemVisit records a species' first visit to a star system during the turn.
+type SystemVisit struct {
+	Species int // 1-based species number
+	X, Y, Z int
+	Source  VisitSource
+}
+
+// SpeciesContact records a species' first contact with another species during
+// the turn.
+type SpeciesContact struct {
+	Species int // 1-based species number
+	Contact int // 1-based contacted species number
+	Source  ContactSource
+}
+
 // World is the complete game state assembled in memory for rendering.
 type World struct {
 	Galaxy    Galaxy
@@ -175,6 +211,42 @@ type World struct {
 	// homesystem<N>.dat files. Each planet's Orbit is set and its System is
 	// nil. Setup uses them; turns do not.
 	HomeSystemTemplates map[int][]*Planet
+	// SystemVisits holds the first-time system visit events recorded during
+	// the current turn.
+	SystemVisits []SystemVisit
+	// SpeciesContacts holds the first-time species contact events recorded
+	// during the current turn.
+	SpeciesContacts []SpeciesContact
+}
+
+// RecordVisit marks s as visited by speciesNumber (1-based) and appends a
+// SystemVisit event if the bit was not already set.
+func (w *World) RecordVisit(s *System, speciesNumber int, source VisitSource) {
+	if s == nil || ContactBit(s.VisitedBy, speciesNumber-1) {
+		return
+	}
+	SetSpeciesBit(&s.VisitedBy, speciesNumber)
+	w.SystemVisits = append(w.SystemVisits, SystemVisit{
+		Species: speciesNumber,
+		X:       s.X,
+		Y:       s.Y,
+		Z:       s.Z,
+		Source:  source,
+	})
+}
+
+// RecordContact marks contactNumber (1-based) as met by sp and appends a
+// SpeciesContact event if the bit was not already set.
+func (w *World) RecordContact(sp *Species, contactNumber int, source ContactSource) {
+	if sp == nil || ContactBit(sp.Contact, contactNumber-1) {
+		return
+	}
+	SetSpeciesBit(&sp.Contact, contactNumber)
+	w.SpeciesContacts = append(w.SpeciesContacts, SpeciesContact{
+		Species: sp.ID,
+		Contact: contactNumber,
+		Source:  source,
+	})
 }
 
 // Resolve links cross-references that are derived rather than stored: each
@@ -271,6 +343,8 @@ func (w *World) Clone() *World {
 	c.Locations = slices.Clone(w.Locations)
 	c.Transactions = slices.Clone(w.Transactions)
 	c.Messages = maps.Clone(w.Messages)
+	c.SystemVisits = slices.Clone(w.SystemVisits)
+	c.SpeciesContacts = slices.Clone(w.SpeciesContacts)
 	if w.HomeSystemTemplates != nil {
 		c.HomeSystemTemplates = make(map[int][]*Planet, len(w.HomeSystemTemplates))
 		for n, planets := range w.HomeSystemTemplates {
