@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"go.laravel.com/auth"
 	"go.laravel.com/model"
 )
 
@@ -99,4 +100,32 @@ func IsTurnZeroLocked(ctx context.Context, gameID int64) (bool, error) {
 		WhereEq("is_active", true).
 		WhereNull("ended_at").
 		Exists(ctx)
+}
+
+func ViewTurnReport(game *Game, turn *Turn, species *Species) auth.Ability[User] {
+	return func(ctx context.Context, user *User) error {
+		if turn.GameID != game.ID || species.GameID != game.ID {
+			return auth.DenyAsNotFound()
+		}
+		if user.IsAdmin() {
+			return nil
+		}
+
+		master, err := isGameMasterOf(ctx, game.ID, user.ID)
+		if err != nil {
+			return err
+		}
+		if master {
+			return nil
+		}
+
+		if species.UserID == nil || *species.UserID != user.ID {
+			return auth.DenyAsNotFound()
+		}
+		if turn.ReleasedAt == nil {
+			return auth.Deny("Turn report is not available until the turn is released.")
+		}
+
+		return nil
+	}
 }

@@ -33,35 +33,50 @@ type TurnStageView struct {
 }
 
 type TurnSummary struct {
-	HasOpenTurn       bool   `json:"has_open_turn"`
-	CurrentTurnNo     int    `json:"current_turn_no"`
-	IsLocked          bool   `json:"is_locked"`
-	ActiveRunStatus   string `json:"active_run_status"`
-	CompletedStages   int    `json:"completed_stages"`
-	TotalStages       int    `json:"total_stages"`
-	NextStageLabel    string `json:"next_stage_label"`
-	CanLock           bool   `json:"can_lock"`
-	CanApproveRelease bool   `json:"can_approve_release"`
+	HasOpenTurn          bool   `json:"has_open_turn"`
+	CurrentTurnNo        int    `json:"current_turn_no"`
+	LatestReleasedTurnNo *int   `json:"latest_released_turn_no"`
+	IsLocked             bool   `json:"is_locked"`
+	ActiveRunStatus      string `json:"active_run_status"`
+	CompletedStages      int    `json:"completed_stages"`
+	TotalStages          int    `json:"total_stages"`
+	NextStageLabel       string `json:"next_stage_label"`
+	CanLock              bool   `json:"can_lock"`
+	CanApproveRelease    bool   `json:"can_approve_release"`
 }
 
 type TurnWorkflowState struct {
-	CurrentTurn       *models.Turn     `json:"current_turn"`
-	ActiveRun         *models.TurnRun  `json:"active_run"`
-	Stages            []TurnStageView  `json:"stages"`
-	CompletedStages   int              `json:"completed_stages"`
-	TotalStages       int              `json:"total_stages"`
-	NextStage         *TurnStageView   `json:"next_stage"`
-	CanLock           bool             `json:"can_lock"`
-	CanAdvance        bool             `json:"can_advance"`
-	CanApproveRelease bool             `json:"can_approve_release"`
-	CanUnlock         bool             `json:"can_unlock"`
-	PastTurns         []models.Turn    `json:"past_turns"`
-	PastRuns          []models.TurnRun `json:"past_runs"`
+	CurrentTurn       *models.Turn        `json:"current_turn"`
+	ActiveRun         *models.TurnRun     `json:"active_run"`
+	Stages            []TurnStageView     `json:"stages"`
+	CompletedStages   int                 `json:"completed_stages"`
+	TotalStages       int                 `json:"total_stages"`
+	NextStage         *TurnStageView      `json:"next_stage"`
+	CanLock           bool                `json:"can_lock"`
+	CanAdvance        bool                `json:"can_advance"`
+	CanApproveRelease bool                `json:"can_approve_release"`
+	CanUnlock         bool                `json:"can_unlock"`
+	ReportSpecies     []ReportSpeciesLink `json:"report_species"`
+	PastTurns         []models.Turn       `json:"past_turns"`
+	PastRuns          []models.TurnRun    `json:"past_runs"`
 }
 
 func LoadTurnSummary(ctx context.Context, game *models.Game) (TurnSummary, error) {
 	summary := TurnSummary{
 		TotalStages: len(models.TurnStages),
+	}
+
+	latestReleased, err := model.Query[models.Turn]().
+		WhereEq("game_id", game.ID).
+		WhereNotNull("released_at").
+		OrderByDesc("turn_no").
+		First(ctx)
+	if err != nil && !db.IsNotFound(err) {
+		return TurnSummary{}, fmt.Errorf("load latest released turn: %w", err)
+	}
+	if err == nil {
+		turnNo := latestReleased.TurnNo
+		summary.LatestReleasedTurnNo = &turnNo
 	}
 
 	openTurn, err := findOpenTurn(ctx, game.ID)
@@ -102,9 +117,10 @@ func LoadTurnSummary(ctx context.Context, game *models.Game) (TurnSummary, error
 
 func LoadTurnWorkflowState(ctx context.Context, game *models.Game) (TurnWorkflowState, error) {
 	state := TurnWorkflowState{
-		TotalStages: len(models.TurnStages),
-		PastTurns:   []models.Turn{},
-		PastRuns:    []models.TurnRun{},
+		TotalStages:   len(models.TurnStages),
+		ReportSpecies: []ReportSpeciesLink{},
+		PastTurns:     []models.Turn{},
+		PastRuns:      []models.TurnRun{},
 	}
 
 	pastTurns, err := model.Query[models.Turn]().
@@ -193,6 +209,20 @@ func LoadTurnWorkflowState(ctx context.Context, game *models.Game) (TurnWorkflow
 	state.CanAdvance = activeRun != nil && nextIndex < len(stages)
 	state.CanApproveRelease = activeRun != nil && nextIndex == len(stages)
 	state.CanUnlock = activeRun != nil
+
+	if state.CurrentTurn != nil && state.CanApproveRelease {
+		links, err := ListReportableSpecies(ctx, game.ID, state.CurrentTurn.TurnNo)
+		if err != nil {
+			return TurnWorkflowState{}, err
+		}
+		state.ReportSpecies = links
+	} else if len(state.PastTurns) > 0 {
+		links, err := ListReportableSpecies(ctx, game.ID, state.PastTurns[0].TurnNo)
+		if err != nil {
+			return TurnWorkflowState{}, err
+		}
+		state.ReportSpecies = links
+	}
 
 	return state, nil
 }
@@ -302,6 +332,15 @@ func AdvanceTurnStage(ctx context.Context, game *models.Game) (models.TurnRunSte
 		}
 
 		stage := models.TurnStages[nextIndex]
+		output := noOpStageOutput(stage, run.TurnNo)
+		if stage.Key == "housekeeping" {
+			links, err := ListReportableSpecies(ctx, game.ID, run.TurnNo)
+			if err != nil {
+				return models.TurnRunStep{}, err
+			}
+			output = fmt.Sprintf("Housekeeping complete: turn reports ready for %d assigned species on Turn %d. Ready for GM review and approval.", len(links), run.TurnNo)
+		}
+
 		now := date.Now(ctx)
 		step := models.TurnRunStep{
 			GameID:    run.GameID,
@@ -309,7 +348,7 @@ func AdvanceTurnStage(ctx context.Context, game *models.Game) (models.TurnRunSte
 			RunNo:     run.RunNo,
 			Seq:       nextIndex + 1,
 			Name:      stage.Key,
-			Output:    noOpStageOutput(stage, run.TurnNo),
+			Output:    output,
 			StartedAt: now,
 			EndedAt:   &now,
 		}

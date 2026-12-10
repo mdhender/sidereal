@@ -19,6 +19,7 @@ import (
 	"app/handlers/gamespecies"
 	"app/handlers/gameturnlocks"
 	"app/handlers/gameturnreleases"
+	"app/handlers/gameturnreports"
 	"app/handlers/gameturns"
 	"app/handlers/gameturnstages"
 	"app/handlers/gameusers"
@@ -81,6 +82,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Delete("/games/{game}/turns/lock", gameturnlocks.Destroy).Name("games.turns.lock.destroy")
 		route.Post("/games/{game}/turns/stages", gameturnstages.Store).Name("games.turns.stages.store")
 		route.Post("/games/{game}/turns/release", gameturnreleases.Store).Name("games.turns.release.store")
+		route.Get("/games/{game}/turns/{turnNo}/reports/{species}", gameturnreports.Show).Name("games.turns.reports.show")
 
 		route.Get("/admin", admindashboard.Show).Name("admin.show")
 		route.Get("/admin/users", adminusers.Index).Name("admin.users.index")

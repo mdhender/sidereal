@@ -302,9 +302,102 @@ export type TurnStageView = {
     step: TurnRunStep | null;
 };
 
+export type ReportSpeciesLink = {
+    species_id: number;
+    species_no: number;
+    name: string;
+    user_name: string;
+};
+
+export type TurnReportPlanetGas = {
+    slot: number;
+    gas: number;
+    code: string;
+    percent: number;
+};
+
+export type TurnReportScannedPlanet = {
+    orbit: number;
+    diameter: number;
+    gravity: number;
+    temperature_class: number;
+    pressure_class: number;
+    mining_difficulty: number;
+    lsn: number;
+    gases: TurnReportPlanetGas[];
+};
+
+export type TurnReportSystemScan = {
+    x: number;
+    y: number;
+    z: number;
+    star_type: number;
+    color: number;
+    size: number;
+    star_code: string;
+    num_planets: number;
+    worm_here: boolean;
+    is_home_system: boolean;
+    planets: TurnReportScannedPlanet[];
+};
+
+export type TurnReportSpeciesStatus = {
+    species_id: number;
+    species_no: number;
+    name: string;
+    govt_name: string;
+    govt_type: string;
+    techs: SpeciesTechLevels;
+    tech_deltas: SpeciesTechLevels;
+    required_gas: number;
+    required_gas_code: string;
+    required_gas_min: number;
+    required_gas_max: number;
+    neutral_gases: string[];
+    poison_gases: string[];
+    fleet_cost: number;
+    fleet_percent_cost: number;
+    econ_units: number;
+};
+
+export type TurnReportColony = {
+    idx: number;
+    name: string;
+    is_homeworld: boolean;
+    x: number;
+    y: number;
+    z: number;
+    pn: number;
+    pop_units: number;
+    lsn: number;
+    production_penalty: number;
+    econ_efficiency: number;
+    mi_base: number;
+    mi_tech: number;
+    mining_difficulty: number;
+    raw_material_units: number;
+    ma_base: number;
+    ma_tech: number;
+    production_capacity: number;
+    fleet_maintenance_cost: number;
+    available_to_spend: number;
+    shipyards: number;
+};
+
+export type TurnReport = {
+    game_id: number;
+    turn_no: number;
+    released_at: string | null;
+    species: TurnReportSpeciesStatus;
+    system_scans: TurnReportSystemScan[];
+    colonies: TurnReportColony[];
+    legacy_text: string;
+};
+
 export type TurnSummary = {
     has_open_turn: boolean;
     current_turn_no: number;
+    latest_released_turn_no: number | null;
     is_locked: boolean;
     active_run_status: string;
     completed_stages: number;
@@ -325,6 +418,7 @@ export type TurnWorkflowState = {
     can_advance: boolean;
     can_approve_release: boolean;
     can_unlock: boolean;
+    report_species: ReportSpeciesLink[];
     past_turns: Turn[];
     past_runs: TurnRun[];
 };

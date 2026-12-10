@@ -207,14 +207,24 @@ export default function Show({
             )}
 
             {playerSpecies && game.launched_at && (
-                <div className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 p-5">
-                    <h2 className="text-base font-semibold text-emerald-950">
-                        Turn {turnSummary.current_turn_no} Active
-                    </h2>
-                    <p className="mt-1 text-sm text-emerald-800">
-                        Turn {turnSummary.current_turn_no} is open for Species #{playerSpecies.species_no}. Turn reports
-                        and order entry will appear here.
-                    </p>
+                <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-emerald-200 bg-emerald-50 p-5">
+                    <div>
+                        <h2 className="text-base font-semibold text-emerald-950">
+                            Turn {turnSummary.current_turn_no} Active
+                        </h2>
+                        <p className="mt-1 text-sm text-emerald-800">
+                            Turn {turnSummary.current_turn_no} is open for Species #{playerSpecies.species_no}. Review
+                            your latest turn report and prepare your orders.
+                        </p>
+                    </div>
+                    {turnSummary.latest_released_turn_no !== null && (
+                        <Link
+                            href={`/games/${game.id}/turns/${turnSummary.latest_released_turn_no}/reports/${playerSpecies.id}`}
+                            className="rounded-md bg-emerald-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+                        >
+                            View Turn {turnSummary.latest_released_turn_no} Report
+                        </Link>
+                    )}
                 </div>
             )}
 

@@ -1,0 +1,276 @@
+package feature_test
+
+import (
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+
+	"go.laravel.com/db"
+	"go.laravel.com/model"
+
+	"app/actions"
+	"app/database/factories"
+	"app/models"
+	"app/tests"
+)
+
+func TestTurnReportAuthorizationAndVisibility(t *testing.T) {
+	client := tests.New(t)
+	gm := client.Create(factories.User.State(factories.GameMaster))
+	otherGM := client.Create(factories.User.State(factories.GameMaster))
+	player1 := client.Create(factories.User.State(factories.Player))
+	player2 := client.Create(factories.User.State(factories.Player))
+	game := createGameWithMaster(t, client, gm)
+
+	for _, u := range []models.User{player1, player2} {
+		membership := models.GameUser{GameID: game.ID, UserID: u.ID, Role: models.GameRolePlayer}
+		if err := model.Create(client.Context(), &membership); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Generate and commit galaxy.
+	client.ActingAs(&gm).
+		Post(client.Route("games.galaxy.store", "game", &game), url.Values{
+			"seed":             {"197721"},
+			"galaxy_radius":    {"16"},
+			"star_count":       {"48"},
+			"species_capacity": {"8"},
+			"species_radius":   {"6"},
+		}).
+		AssertRedirect(client.Route("games.galaxy.show", "game", &game))
+
+	client.ActingAs(&gm).
+		Post(client.Route("games.galaxy.commit", "game", &game), nil).
+		AssertRedirect(client.Route("games.galaxy.show", "game", &game))
+
+	speciesList, err := model.Query[models.Species]().
+		WhereEq("game_id", game.ID).
+		OrderBy("species_no").
+		Get(client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sp1 := speciesList[0]
+	sp2 := speciesList[1]
+
+	homeSystems, err := db.Table("world_systems").
+		WhereEq("game_id", game.ID).
+		WhereEq("home_system", 1).
+		OrderBy("x").
+		OrderBy("y").
+		OrderBy("z").
+		Get[models.WorldSystem](client.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Assign both players.
+	client.ActingAs(&gm).
+		Post(client.Route("games.species.assignment.store", "game", &game, "species", &sp1), url.Values{
+			"user_id": {strconv.FormatInt(player1.ID, 10)},
+			"x":       {strconv.Itoa(homeSystems[0].X)},
+			"y":       {strconv.Itoa(homeSystems[0].Y)},
+			"z":       {strconv.Itoa(homeSystems[0].Z)},
+			"seed":    {"424242"},
+		}).
+		AssertRedirect(client.Route("games.species.index", "game", &game))
+
+	client.ActingAs(&gm).
+		Post(client.Route("games.species.assignment.store", "game", &game, "species", &sp2), url.Values{
+			"user_id": {strconv.FormatInt(player2.ID, 10)},
+			"x":       {strconv.Itoa(homeSystems[1].X)},
+			"y":       {strconv.Itoa(homeSystems[1].Y)},
+			"z":       {strconv.Itoa(homeSystems[1].Z)},
+			"seed":    {"525252"},
+		}).
+		AssertRedirect(client.Route("games.species.index", "game", &game))
+
+	// Player 1 customizes their species.
+	client.ActingAs(&player1).
+		Patch(client.Route("games.species.update", "game", &game, "species", &sp1), url.Values{
+			"name":           {"Alderaan"},
+			"govt_name":      {"His Majesty"},
+			"govt_type":      {"Degenerated Monarchy"},
+			"homeworld_name": {"Optimus"},
+			"ml":             {"10"},
+			"gv":             {"1"},
+			"ls":             {"1"},
+			"bi":             {"3"},
+		}).
+		AssertRedirect(client.Route("games.species.edit", "game", &game, "species", &sp1))
+
+	reportPath1 := client.Route("games.turns.reports.show", "game", &game, "turnNo", 0, "species", &sp1)
+
+	// Before Housekeeping completes:
+	client.Get(reportPath1).AssertRedirect("/login")
+	client.ActingAs(&gm).Get(reportPath1).AssertNotFound()
+	client.ActingAs(&player1).Get(reportPath1).AssertForbidden()
+	client.ActingAs(&player2).Get(reportPath1).AssertNotFound()
+	client.ActingAs(&otherGM).Get(reportPath1).AssertNotFound()
+
+	// Lock Turn 0 and run all 7 stages through Housekeeping.
+	turnsPath := client.Route("games.turns.show", "game", &game)
+	client.ActingAs(&gm).Post(client.Route("games.turns.lock.store", "game", &game), nil).AssertRedirect(turnsPath)
+	for range models.TurnStages {
+		client.ActingAs(&gm).Post(client.Route("games.turns.stages.store", "game", &game), nil).AssertRedirect(turnsPath)
+	}
+
+	// After Housekeeping (during GM review, before Approve & Release):
+	// GM can review the report; players still cannot.
+	client.ActingAs(&gm).
+		Get(reportPath1).
+		AssertOK().
+		AssertInertia("Games/TurnReport").
+		AssertProp("canManage", true)
+	client.ActingAs(&player1).Get(reportPath1).AssertForbidden()
+	client.ActingAs(&player2).Get(reportPath1).AssertNotFound()
+
+	// Verify report payload and legacy text directly via action.
+	turnZero, err := actions.FindTurnByNo(client.Context(), game.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reloadedSp1, err := model.Find[models.Species](client.Context(), sp1.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := actions.LoadTurnReport(client.Context(), &game, &turnZero, &reloadedSp1)
+	if err != nil {
+		t.Fatalf("load turn report: %v", err)
+	}
+
+	if report.Species.Name != "Alderaan" || report.Species.GovtName != "His Majesty" || report.Species.GovtType != "Degenerated Monarchy" {
+		t.Fatalf("unexpected species status: %+v", report.Species)
+	}
+	if report.Species.Techs.MI != 10 || report.Species.Techs.MA != 10 || report.Species.Techs.ML != 10 || report.Species.Techs.GV != 1 || report.Species.Techs.LS != 1 || report.Species.Techs.BI != 3 {
+		t.Fatalf("unexpected tech levels: %+v", report.Species.Techs)
+	}
+	if report.Species.TechDeltas != (actions.SpeciesTechLevels{}) {
+		t.Fatalf("expected zero tech deltas on turn 0, got %+v", report.Species.TechDeltas)
+	}
+	if len(report.SystemScans) != 1 || !report.SystemScans[0].IsHomeSystem {
+		t.Fatalf("expected 1 home system scan, got %+v", report.SystemScans)
+	}
+	if len(report.Colonies) != 1 || !report.Colonies[0].IsHomeworld || report.Colonies[0].Name != "Optimus" {
+		t.Fatalf("expected homeworld Optimus, got %+v", report.Colonies)
+	}
+
+	homeColony := report.Colonies[0]
+	if homeColony.LSN != 0 || homeColony.ProductionPenalty != 0 || homeColony.PopUnits != 1500 || homeColony.Shipyards != 1 {
+		t.Fatalf("unexpected home colony stats: %+v", homeColony)
+	}
+	expectedRaw := (10 * homeColony.MIBase * homeColony.MITech) / homeColony.MiningDifficulty
+	expectedCap := (homeColony.MABase * homeColony.MATech) / 10
+	if homeColony.RawMaterialUnits != expectedRaw || homeColony.ProductionCapacity != expectedCap {
+		t.Fatalf("expected raw=%d cap=%d, got raw=%d cap=%d", expectedRaw, expectedCap, homeColony.RawMaterialUnits, homeColony.ProductionCapacity)
+	}
+	if homeColony.AvailableToSpend != min(expectedRaw, expectedCap) {
+		t.Fatalf("expected available_to_spend=%d, got %d", min(expectedRaw, expectedCap), homeColony.AvailableToSpend)
+	}
+
+	for _, expected := range []string{
+		"Scan of home star system for SP Alderaan:",
+		"SPECIES STATUS",
+		"START OF TURN 0",
+		"Species name: Alderaan",
+		"HOME PLANET: PL Optimus",
+		"PRODUCTION PL Optimus",
+	} {
+		if !strings.Contains(report.LegacyText, expected) {
+			t.Errorf("expected legacy report to contain %q", expected)
+		}
+	}
+
+	// Approve & Release Turn 1 -> player 1 can now view their own Turn 0 report; player 2 still cannot.
+	client.ActingAs(&gm).Post(client.Route("games.turns.release.store", "game", &game), nil).AssertRedirect(turnsPath)
+
+	client.ActingAs(&player1).
+		Get(reportPath1).
+		AssertOK().
+		AssertInertia("Games/TurnReport").
+		AssertProp("canManage", false)
+	client.ActingAs(&player2).Get(reportPath1).AssertNotFound()
+	client.ActingAs(&gm).Get(reportPath1).AssertOK()
+}
+
+func TestComputeLSNMatchesLegacyMockupExamples(t *testing.T) {
+	// From mockups/example-turn-report-sp01-turn-0.txt (Alderaan):
+	// Homeworld (orbit 3): Temp=14, Press=11, Req 5%-22% O2 (gas 7)
+	// Poisonous: H2(1), NH3(4), HCl(8), F2(10), SO2(12), H2S(13)
+	poison := map[int]bool{1: true, 4: true, 8: true, 10: true, 12: true, 13: true}
+
+	cases := []struct {
+		name  string
+		temp  int
+		press int
+		gases []actions.TurnReportPlanetGas
+		want  int
+	}{
+		{
+			name:  "orbit 1 no atmosphere",
+			temp:  29,
+			press: 0,
+			gases: nil,
+			want:  81,
+		},
+		{
+			name:  "orbit 2 no atmosphere",
+			temp:  27,
+			press: 0,
+			gases: nil,
+			want:  75,
+		},
+		{
+			name:  "orbit 3 homeworld",
+			temp:  14,
+			press: 11,
+			gases: []actions.TurnReportPlanetGas{
+				{Gas: 5, Percent: 89},
+				{Gas: 7, Percent: 11},
+			},
+			want: 0,
+		},
+		{
+			name:  "orbit 4 two poisons with valid O2",
+			temp:  12,
+			press: 13,
+			gases: []actions.TurnReportPlanetGas{
+				{Gas: 4, Percent: 45},
+				{Gas: 7, Percent: 22},
+				{Gas: 8, Percent: 33},
+			},
+			want: 18,
+		},
+		{
+			name:  "orbit 5 neutral gases missing O2",
+			temp:  6,
+			press: 14,
+			gases: []actions.TurnReportPlanetGas{
+				{Gas: 2, Percent: 67},
+				{Gas: 3, Percent: 33},
+			},
+			want: 36,
+		},
+		{
+			name:  "orbit 6 one poison missing O2",
+			temp:  4,
+			press: 12,
+			gases: []actions.TurnReportPlanetGas{
+				{Gas: 4, Percent: 60},
+				{Gas: 5, Percent: 40},
+			},
+			want: 39,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := actions.ComputeLSN(14, 11, 7, 5, 22, poison, tc.temp, tc.press, tc.gases)
+			if got != tc.want {
+				t.Fatalf("ComputeLSN() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

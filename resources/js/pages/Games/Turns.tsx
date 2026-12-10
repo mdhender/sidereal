@@ -263,9 +263,8 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                 Review Complete — Approve &amp; Release Turn {currentTurnNo + 1}
                             </Subheading>
                             <Text className="mt-1 text-emerald-800 dark:text-emerald-200">
-                                Housekeeping has completed. Approving will advance the turn from {currentTurnNo} to{' '}
-                                {currentTurnNo + 1}, publish results to players, and unlock Turn {currentTurnNo + 1} for
-                                order entry.
+                                Housekeeping has completed. Review the generated species reports below, then approve to
+                                advance the turn from {currentTurnNo} to {currentTurnNo + 1} and unlock players.
                             </Text>
                         </div>
 
@@ -283,6 +282,25 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                             )}
                         </Form>
                     </div>
+
+                    {workflow.report_species.length > 0 && (
+                        <div className="mt-4 border-t border-emerald-200 pt-4 dark:border-emerald-500/30">
+                            <p className="text-xs font-semibold uppercase tracking-wider text-emerald-900 dark:text-emerald-200">
+                                Turn {currentTurnNo} Reports for Review
+                            </p>
+                            <div className="mt-2.5 flex flex-wrap gap-2">
+                                {workflow.report_species.map((sp) => (
+                                    <Button
+                                        key={sp.species_id}
+                                        outline
+                                        href={`/games/${game.id}/turns/${currentTurnNo}/reports/${sp.species_id}`}
+                                    >
+                                        #{sp.species_no} {sp.name}
+                                    </Button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
             )}
 
@@ -294,6 +312,7 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                             <TableRow>
                                 <TableHeader>Turn</TableHeader>
                                 <TableHeader>Released At</TableHeader>
+                                {workflow.report_species.length > 0 && <TableHeader>Reports</TableHeader>}
                             </TableRow>
                         </TableHead>
                         <TableBody>
@@ -301,6 +320,16 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                 <TableRow key={turn.id}>
                                     <TableCell className="font-medium">Turn {turn.turn_no}</TableCell>
                                     <TableCell>{formatTimestamp(turn.released_at)}</TableCell>
+                                    {workflow.report_species.length > 0 && (
+                                        <TableCell>
+                                            <Button
+                                                outline
+                                                href={`/games/${game.id}/turns/${turn.turn_no}/reports/${workflow.report_species[0].species_id}`}
+                                            >
+                                                View Reports
+                                            </Button>
+                                        </TableCell>
+                                    )}
                                 </TableRow>
                             ))}
                         </TableBody>
