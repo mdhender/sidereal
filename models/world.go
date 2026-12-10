@@ -17,6 +17,10 @@ const (
 
 	DefaultStartingMI = 10
 	DefaultStartingMA = 10
+	DefaultStartingML = 3
+	DefaultStartingGV = 4
+	DefaultStartingLS = 4
+	DefaultStartingBI = 4
 )
 
 type Species struct {

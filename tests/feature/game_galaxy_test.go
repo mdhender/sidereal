@@ -201,8 +201,32 @@ func TestGameMasterCanGeneratePreviewResetAndCommitGalaxy(t *testing.T) {
 		"species_id": speciesList[0].ID,
 		"tech":       models.TechML,
 		"turn_no":    0,
-		"level":      0,
-		"init_level": 0,
+		"level":      models.DefaultStartingML,
+		"init_level": models.DefaultStartingML,
+	})
+	client.AssertDatabaseHas("world_species_techs", db.Values{
+		"game_id":    game.ID,
+		"species_id": speciesList[0].ID,
+		"tech":       models.TechGV,
+		"turn_no":    0,
+		"level":      models.DefaultStartingGV,
+		"init_level": models.DefaultStartingGV,
+	})
+	client.AssertDatabaseHas("world_species_techs", db.Values{
+		"game_id":    game.ID,
+		"species_id": speciesList[0].ID,
+		"tech":       models.TechLS,
+		"turn_no":    0,
+		"level":      models.DefaultStartingLS,
+		"init_level": models.DefaultStartingLS,
+	})
+	client.AssertDatabaseHas("world_species_techs", db.Values{
+		"game_id":    game.ID,
+		"species_id": speciesList[0].ID,
+		"tech":       models.TechBI,
+		"turn_no":    0,
+		"level":      models.DefaultStartingBI,
+		"init_level": models.DefaultStartingBI,
 	})
 
 	// Resetting clears all Turn 0 preview tables and resets the seed.

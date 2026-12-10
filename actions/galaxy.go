@@ -493,10 +493,10 @@ func populateDefaultSpecies(ctx context.Context, gameID int64, count int) error 
 	}{
 		{tech: models.TechMI, level: models.DefaultStartingMI},
 		{tech: models.TechMA, level: models.DefaultStartingMA},
-		{tech: models.TechML, level: 0},
-		{tech: models.TechGV, level: 0},
-		{tech: models.TechLS, level: 0},
-		{tech: models.TechBI, level: 0},
+		{tech: models.TechML, level: models.DefaultStartingML},
+		{tech: models.TechGV, level: models.DefaultStartingGV},
+		{tech: models.TechLS, level: models.DefaultStartingLS},
+		{tech: models.TechBI, level: models.DefaultStartingBI},
 	}
 
 	worldSpeciesRows := make([]db.Values, 0, count)
