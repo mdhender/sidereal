@@ -159,14 +159,20 @@ func Show(r *web.Request) *web.Response {
 		return web.Fail(err)
 	}
 
+	playerOrderSummary, err := actions.LoadPlayerOrderSummary(r, &game, playerSpecies)
+	if err != nil {
+		return web.Fail(err)
+	}
+
 	return inertia.Render("Games/Show", inertia.Props{
-		"game":              game,
-		"memberCount":       memberCount,
-		"canManage":         canManage,
-		"galaxySummary":     galaxySummary,
-		"turnSummary":       turnSummary,
-		"playerSpecies":     playerSpecies,
-		"playerTurnReports": playerTurnReports,
+		"game":               game,
+		"memberCount":        memberCount,
+		"canManage":          canManage,
+		"galaxySummary":      galaxySummary,
+		"turnSummary":        turnSummary,
+		"playerSpecies":      playerSpecies,
+		"playerTurnReports":  playerTurnReports,
+		"playerOrderSummary": playerOrderSummary,
 	})
 }
 

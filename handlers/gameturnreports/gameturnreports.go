@@ -66,10 +66,20 @@ func Show(r *web.Request) *web.Response {
 		}
 	}
 
+	var openOrderTurnNo *int
+	user := models.CurrentUser(r)
+	if game.IsLaunched() && species.UserID != nil && *species.UserID == user.ID {
+		if openTurn, openErr := actions.FindOpenTurn(r, game.ID); openErr == nil && openTurn.TurnNo > 0 {
+			n := openTurn.TurnNo
+			openOrderTurnNo = &n
+		}
+	}
+
 	return inertia.Render("Games/TurnReport", inertia.Props{
-		"game":         game,
-		"report":       report,
-		"canManage":    canManage,
-		"speciesLinks": speciesLinks,
+		"game":            game,
+		"report":          report,
+		"canManage":       canManage,
+		"speciesLinks":    speciesLinks,
+		"openOrderTurnNo": openOrderTurnNo,
 	})
 }

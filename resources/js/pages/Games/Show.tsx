@@ -3,7 +3,14 @@ import { useState } from 'react';
 import { Button } from '@/components/catalyst/button';
 import { Dialog, DialogActions, DialogDescription, DialogTitle } from '@/components/catalyst/dialog';
 import AppLayout from '../../layouts/AppLayout';
-import type { GalaxySummary, Game, PlayerTurnReportSummary, Species, TurnSummary } from '../../types';
+import type {
+    GalaxySummary,
+    Game,
+    PlayerOrderSummary,
+    PlayerTurnReportSummary,
+    Species,
+    TurnSummary,
+} from '../../types';
 
 type GamesShowProps = {
     game: Game;
@@ -13,6 +20,7 @@ type GamesShowProps = {
     turnSummary: TurnSummary;
     playerSpecies: Species | null;
     playerTurnReports: PlayerTurnReportSummary[];
+    playerOrderSummary: PlayerOrderSummary | null;
 };
 
 function turnStatusLabel(summary: TurnSummary): string {
@@ -73,6 +81,7 @@ export default function Show({
     turnSummary,
     playerSpecies,
     playerTurnReports,
+    playerOrderSummary,
 }: GamesShowProps) {
     const [deleteOpen, setDeleteOpen] = useState(false);
     const [deleting, setDeleting] = useState(false);
@@ -225,22 +234,46 @@ export default function Show({
             {playerSpecies && game.launched_at && (
                 <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-lg border border-emerald-200 bg-emerald-50 p-5">
                     <div>
-                        <h2 className="text-base font-semibold text-emerald-950">
-                            Turn {turnSummary.current_turn_no} Active
-                        </h2>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-base font-semibold text-emerald-950">
+                                Turn {turnSummary.current_turn_no} {turnSummary.is_locked ? 'Locked' : 'Active'}
+                            </h2>
+                            {playerOrderSummary && (
+                                <span className="inline-block rounded bg-emerald-100 px-2 py-0.5 text-xs font-medium text-emerald-900">
+                                    {playerOrderSummary.status === 'submitted'
+                                        ? `Orders Submitted (Rev #${playerOrderSummary.revision_no})`
+                                        : playerOrderSummary.status === 'draft'
+                                          ? `Draft Saved (Rev #${playerOrderSummary.revision_no})`
+                                          : playerOrderSummary.status === 'withdrawn'
+                                            ? 'Orders Withdrawn'
+                                            : 'No Orders Submitted'}
+                                </span>
+                            )}
+                        </div>
                         <p className="mt-1 text-sm text-emerald-800">
-                            Turn {turnSummary.current_turn_no} is open for Species #{playerSpecies.species_no}. Review
-                            your turn reports below and prepare your orders.
+                            {turnSummary.is_locked
+                                ? `Turn ${turnSummary.current_turn_no} is locked while the GM processes results for Species #${playerSpecies.species_no}.`
+                                : `Turn ${turnSummary.current_turn_no} is open for Species #${playerSpecies.species_no}. Review your turn reports and submit your orders.`}
                         </p>
                     </div>
-                    {turnSummary.latest_released_turn_no !== null && (
+                    <div className="flex flex-wrap items-center gap-2">
                         <Link
-                            href={`/games/${game.id}/turns/${turnSummary.latest_released_turn_no}/reports/${playerSpecies.id}`}
+                            href={`/games/${game.id}/orders`}
                             className="rounded-md bg-emerald-700 px-3.5 py-2 text-sm font-medium text-white hover:bg-emerald-800"
                         >
-                            View Turn {turnSummary.latest_released_turn_no} Report
+                            {turnSummary.is_locked
+                                ? `View Turn ${turnSummary.current_turn_no} Orders`
+                                : `Enter Turn ${turnSummary.current_turn_no} Orders`}
                         </Link>
-                    )}
+                        {turnSummary.latest_released_turn_no !== null && (
+                            <Link
+                                href={`/games/${game.id}/turns/${turnSummary.latest_released_turn_no}/reports/${playerSpecies.id}`}
+                                className="rounded-md border border-emerald-300 bg-white px-3.5 py-2 text-sm font-medium text-emerald-900 hover:bg-emerald-50"
+                            >
+                                View Turn {turnSummary.latest_released_turn_no} Report
+                            </Link>
+                        )}
+                    </div>
                 </div>
             )}
 

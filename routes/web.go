@@ -15,9 +15,11 @@ import (
 	"app/handlers/gamegalaxies"
 	"app/handlers/gamegalaxycommits"
 	"app/handlers/gamegalaxytemplates"
+	"app/handlers/gameorders"
 	"app/handlers/games"
 	"app/handlers/gamespecies"
 	"app/handlers/gameturnlocks"
+	"app/handlers/gameturnorders"
 	"app/handlers/gameturnreleases"
 	"app/handlers/gameturnreports"
 	"app/handlers/gameturns"
@@ -27,6 +29,8 @@ import (
 	"app/handlers/impersonations"
 	"app/handlers/invitationacceptances"
 	"app/handlers/invitations"
+	"app/handlers/orderdrafts"
+	"app/handlers/ordersubmissions"
 	"app/handlers/sessions"
 	"app/handlers/speciesassignmentpreviews"
 	"app/handlers/speciesassignments"
@@ -86,6 +90,14 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/games/{game}/turns/stages/all", gameturnstageruns.Store).Name("games.turns.stages.all.store")
 		route.Post("/games/{game}/turns/release", gameturnreleases.Store).Name("games.turns.release.store")
 		route.Get("/games/{game}/turns/{turnNo}/reports/{species}", gameturnreports.Show).Name("games.turns.reports.show")
+		route.Get("/games/{game}/turns/{turnNo}/orders/{species}", gameturnorders.Show).Name("games.turns.orders.show")
+
+		route.Get("/games/{game}/orders", gameorders.Show).Name("games.orders.show")
+		route.Post("/games/{game}/orders/draft", orderdrafts.Store).Name("games.orders.draft.store")
+		route.Put("/games/{game}/orders/draft", orderdrafts.Update).Name("games.orders.draft.update")
+		route.Delete("/games/{game}/orders/draft", orderdrafts.Destroy).Name("games.orders.draft.destroy")
+		route.Post("/games/{game}/orders/submission", ordersubmissions.Store).Name("games.orders.submission.store")
+		route.Delete("/games/{game}/orders/submission", ordersubmissions.Destroy).Name("games.orders.submission.destroy")
 
 		route.Get("/admin", admindashboard.Show).Name("admin.show")
 		route.Get("/admin/users", adminusers.Index).Name("admin.users.index")

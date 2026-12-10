@@ -152,6 +152,14 @@ func IsTurnZeroLocked(ctx context.Context, gameID int64) (bool, error) {
 		Exists(ctx)
 }
 
+func IsCurrentTurnLocked(ctx context.Context, gameID int64) (bool, error) {
+	return model.Query[TurnRun]().
+		WhereEq("game_id", gameID).
+		WhereEq("is_active", true).
+		WhereNull("ended_at").
+		Exists(ctx)
+}
+
 func ViewTurnReport(game *Game, turn *Turn, species *Species) auth.Ability[User] {
 	return func(ctx context.Context, user *User) error {
 		if turn.GameID != game.ID || species.GameID != game.ID {

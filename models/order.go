@@ -1,6 +1,11 @@
 package models
 
-import "time"
+import (
+	"context"
+	"time"
+
+	"go.laravel.com/auth"
+)
 
 type OrderRevision struct {
 	ID          int64      `json:"id"`
@@ -143,4 +148,56 @@ type OrderDiplomacy struct {
 
 func (OrderDiplomacy) TableName() string {
 	return "order_diplomacy"
+}
+
+func EditSpeciesOrders(game *Game, species *Species) auth.Ability[User] {
+	return func(ctx context.Context, user *User) error {
+		if species.GameID != game.ID {
+			return auth.DenyAsNotFound()
+		}
+		if species.UserID == nil || *species.UserID != user.ID {
+			return auth.Deny("You are not assigned to this species.")
+		}
+		if !game.IsLaunched() {
+			return auth.Deny("Orders are not available until the game has launched.")
+		}
+
+		locked, err := IsCurrentTurnLocked(ctx, game.ID)
+		if err != nil {
+			return err
+		}
+		if locked {
+			return auth.Deny("Orders are locked while the current turn is being processed.")
+		}
+
+		return nil
+	}
+}
+
+func ViewSpeciesOrders(game *Game, turn *Turn, species *Species) auth.Ability[User] {
+	return func(ctx context.Context, user *User) error {
+		if turn.GameID != game.ID || species.GameID != game.ID {
+			return auth.DenyAsNotFound()
+		}
+		if user.IsAdmin() {
+			return nil
+		}
+
+		master, err := isGameMasterOf(ctx, game.ID, user.ID)
+		if err != nil {
+			return err
+		}
+		if master {
+			return nil
+		}
+
+		if species.UserID == nil || *species.UserID != user.ID {
+			return auth.DenyAsNotFound()
+		}
+		if !game.IsLaunched() {
+			return auth.Deny("Orders are not available until the game has launched.")
+		}
+
+		return nil
+	}
 }

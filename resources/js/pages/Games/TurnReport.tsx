@@ -18,6 +18,7 @@ type TurnReportProps = {
     report: TurnReport;
     canManage: boolean;
     speciesLinks: ReportSpeciesLink[];
+    openOrderTurnNo?: number | null;
 };
 
 function formatAtmosphere(gases: TurnReportPlanetGas[]): string {
@@ -39,7 +40,7 @@ function formatTechDelta(delta: number): string {
     return delta >= 0 ? `+${delta}` : `${delta}`;
 }
 
-export default function TurnReportPage({ game, report, canManage, speciesLinks }: TurnReportProps) {
+export default function TurnReportPage({ game, report, canManage, speciesLinks, openOrderTurnNo }: TurnReportProps) {
     const [viewMode, setViewMode] = useState<'structured' | 'legacy'>('structured');
     const [copied, setCopied] = useState(false);
 
@@ -92,6 +93,12 @@ export default function TurnReportPage({ game, report, canManage, speciesLinks }
                                 </option>
                             ))}
                         </Select>
+                    )}
+
+                    {openOrderTurnNo !== null && openOrderTurnNo !== undefined && (
+                        <Button color="emerald" href={`/games/${game.id}/orders`}>
+                            Enter Turn {openOrderTurnNo} Orders
+                        </Button>
                     )}
 
                     <Button outline href={canManage ? `/games/${game.id}/turns` : `/games/${game.id}`}>
