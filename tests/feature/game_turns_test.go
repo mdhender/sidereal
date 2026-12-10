@@ -153,8 +153,10 @@ func TestTurnProcessingWorkflowFromTurnZeroToTurnOneAndTwo(t *testing.T) {
 		"is_active": true,
 	})
 
-	// Step through all 9 stages in exact order.
+	// Step through all 11 stages in exact order.
 	expectedStages := []string{
+		"corrections",
+		"default_orders",
 		"locations",
 		"combat",
 		"pre_departure",
@@ -166,7 +168,7 @@ func TestTurnProcessingWorkflowFromTurnZeroToTurnOneAndTwo(t *testing.T) {
 		"housekeeping",
 	}
 	for i, stageKey := range expectedStages {
-		// Cannot approve & release before all 9 stages complete.
+		// Cannot approve & release before all stages complete.
 		client.ActingAs(&gm).Post(releasePath, nil).AssertInvalid("turn")
 
 		client.ActingAs(&gm).Post(stagesPath, nil).AssertRedirect(turnsPath)
@@ -227,10 +229,29 @@ func TestTurnProcessingWorkflowFromTurnZeroToTurnOneAndTwo(t *testing.T) {
 
 	// GM can render the turns page cleanly on Turn 1 and process Turn 1 -> Turn 2.
 	client.ActingAs(&gm).Get(turnsPath).AssertOK().AssertInertia("Games/Turns")
+	// Run all stages runs whatever is left of the run in one request.
+	runAllPath := client.Route("games.turns.stages.all.store", "game", &game)
+	client.ActingAs(&gm).Post(runAllPath, nil).AssertInvalid("turn")
 	client.ActingAs(&gm).Post(lockPath, nil).AssertRedirect(turnsPath)
-	for range expectedStages {
-		client.ActingAs(&gm).Post(stagesPath, nil).AssertRedirect(turnsPath)
+	client.ActingAs(&player).Post(runAllPath, nil).AssertForbidden()
+	client.ActingAs(&gm).Post(stagesPath, nil).AssertRedirect(turnsPath)
+	client.ActingAs(&gm).Post(runAllPath, nil).AssertRedirect(turnsPath)
+	for i, stageKey := range expectedStages {
+		client.AssertDatabaseHas("turn_run_steps", db.Values{
+			"game_id": game.ID,
+			"turn_no": 1,
+			"run_no":  1,
+			"seq":     i + 1,
+			"name":    stageKey,
+		})
 	}
+	client.AssertDatabaseHas("turn_runs", db.Values{
+		"game_id": game.ID,
+		"turn_no": 1,
+		"run_no":  1,
+		"status":  string(models.TurnRunReady),
+	})
+	client.ActingAs(&gm).Post(runAllPath, nil).AssertInvalid("turn")
 	client.ActingAs(&gm).Post(releasePath, nil).AssertRedirect(turnsPath)
 
 	client.AssertDatabaseHas("turns", db.Values{

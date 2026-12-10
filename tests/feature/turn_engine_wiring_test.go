@@ -234,18 +234,26 @@ func TestDefaultOrdersTurnRunProducesEconomicUnitsAndIsRepeatable(t *testing.T) 
 		t.Fatalf("expected 2 turn_run_orders rows for 2 assigned species, got %d", len(runOrders))
 	}
 	for _, ro := range runOrders {
-		if ro.OrderRevisionID != nil {
-			t.Fatalf("expected nil order_revision_id for default orders, got %d", *ro.OrderRevisionID)
-		}
-		if ro.DefaultBody == nil || !strings.Contains(*ro.DefaultBody, "START PRODUCTION") {
-			t.Fatalf("expected default_body with START PRODUCTION, got %v", ro.DefaultBody)
+		if ro.OrderRevisionID != nil || ro.DefaultBody != nil {
+			t.Fatalf("expected no orders bound at lock, got rev=%v default=%v", ro.OrderRevisionID, ro.DefaultBody)
 		}
 	}
 
-	// Run all 9 stages.
-	for range models.TurnStages {
-		if _, err := actions.AdvanceTurnStage(ctx, &game); err != nil {
-			t.Fatalf("advance turn 1: %v", err)
+	// Run all stages; the default_orders stage fills in default_body.
+	if _, err := actions.RunRemainingTurnStages(ctx, &game); err != nil {
+		t.Fatalf("run turn 1 stages: %v", err)
+	}
+	runOrders, err = model.Query[models.TurnRunOrder]().
+		WhereEq("game_id", game.ID).
+		WhereEq("turn_no", 1).
+		WhereEq("run_no", run1.RunNo).
+		Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ro := range runOrders {
+		if ro.DefaultBody == nil || !strings.Contains(*ro.DefaultBody, "START PRODUCTION") {
+			t.Fatalf("expected default_body with START PRODUCTION, got %v", ro.DefaultBody)
 		}
 	}
 
@@ -384,13 +392,13 @@ func TestTurnCorrectionsApplyInOrderBeforeLocationsAndReapplyOnRerun(t *testing.
 		t.Fatal(err)
 	}
 
-	// Stage 1: locations applies active corrections in id order and logs changes in turn_run_steps.
+	// Stage 1: corrections applies active corrections in id order and logs changes in turn_run_steps.
 	locStep, err := actions.AdvanceTurnStage(ctx, &game)
 	if err != nil {
-		t.Fatalf("advance locations: %v", err)
+		t.Fatalf("advance corrections: %v", err)
 	}
-	if locStep.Name != "locations" {
-		t.Fatalf("expected first stage to be locations, got %q", locStep.Name)
+	if locStep.Name != "corrections" {
+		t.Fatalf("expected first stage to be corrections, got %q", locStep.Name)
 	}
 	for _, want := range []string{"Corrections applied:", "eu from", "500", "mi from", "15", "750"} {
 		if !strings.Contains(locStep.Output, want) {
@@ -407,10 +415,10 @@ func TestTurnCorrectionsApplyInOrderBeforeLocationsAndReapplyOnRerun(t *testing.
 	}
 	wsp := afterLoc.SpeciesByNumber(1)
 	if wsp.EconUnits != 750 || wsp.TechLevel[enginemodel.MI] != 15 {
-		t.Fatalf("expected corrected EU=750 MI=15 after locations, got EU=%d MI=%d", wsp.EconUnits, wsp.TechLevel[enginemodel.MI])
+		t.Fatalf("expected corrected EU=750 MI=15 after corrections, got EU=%d MI=%d", wsp.EconUnits, wsp.TechLevel[enginemodel.MI])
 	}
 
-	// Finish remaining 8 stages and confirm production used corrected starting EU (750) and MI (15).
+	// Finish remaining stages and confirm production used corrected starting EU (750) and MI (15).
 	for i := 1; i < len(models.TurnStages); i++ {
 		if _, err := actions.AdvanceTurnStage(ctx, &game); err != nil {
 			t.Fatalf("advance stage %d: %v", i+1, err)
@@ -653,6 +661,11 @@ func TestOrderAdapterMatchesBehaviourTransferScenario(t *testing.T) {
 	runT3, err := actions.LockCurrentTurn(ctx, &game, game.CreatedBy)
 	if err != nil {
 		t.Fatalf("lock t3: %v", err)
+	}
+	for range 2 { // corrections, default_orders
+		if _, err := actions.AdvanceTurnStage(ctx, &game); err != nil {
+			t.Fatalf("advance t3: %v", err)
+		}
 	}
 	ro3, err := model.Query[models.TurnRunOrder]().
 		WhereEq("game_id", game.ID).

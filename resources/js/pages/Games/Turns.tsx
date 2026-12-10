@@ -2,6 +2,7 @@ import {
     ArrowLeftIcon,
     CheckCircleIcon,
     ClockIcon,
+    ForwardIcon,
     LockClosedIcon,
     LockOpenIcon,
     PlayIcon,
@@ -130,7 +131,8 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                 )}
                                 {isLocked && workflow.can_advance && workflow.next_stage && (
                                     <>
-                                        Turn {currentTurnNo} is locked. Advance through each stage below—next up is{' '}
+                                        Turn {currentTurnNo} is locked. Run all stages at once, or step through them one
+                                        at a time—next up is{' '}
                                         <span className="font-medium text-zinc-900 dark:text-white">
                                             {workflow.next_stage.label}
                                         </span>
@@ -163,11 +165,25 @@ export default function Turns({ game, workflow }: GamesTurnsProps) {
                                 </Form>
                             )}
 
+                            {workflow.can_advance && (
+                                <Form action={`/games/${game.id}/turns/stages/all`} method="post">
+                                    {({ processing, errors }) => (
+                                        <div className="flex flex-col items-end gap-1">
+                                            <Button type="submit" color="dark/zinc" disabled={processing}>
+                                                <ForwardIcon />
+                                                {processing ? 'Running all stages...' : 'Run all stages'}
+                                            </Button>
+                                            {errors.turn && <p className="text-xs text-red-600">{errors.turn}</p>}
+                                        </div>
+                                    )}
+                                </Form>
+                            )}
+
                             {workflow.can_advance && workflow.next_stage && (
                                 <Form action={`/games/${game.id}/turns/stages`} method="post">
                                     {({ processing, errors }) => (
                                         <div className="flex flex-col items-end gap-1">
-                                            <Button type="submit" color="dark/zinc" disabled={processing}>
+                                            <Button type="submit" outline disabled={processing}>
                                                 <PlayIcon />
                                                 {processing
                                                     ? `Running ${workflow.next_stage?.label}...`

@@ -425,6 +425,22 @@ func AdvanceTurnStage(ctx context.Context, game *models.Game) (models.TurnRunSte
 	})
 }
 
+// RunRemainingTurnStages advances through every stage left in the active run.
+// Each stage commits on its own, so a failure keeps the stages before it.
+func RunRemainingTurnStages(ctx context.Context, game *models.Game) ([]models.TurnRunStep, error) {
+	var steps []models.TurnRunStep
+	for {
+		step, err := AdvanceTurnStage(ctx, game)
+		if errors.Is(err, ErrAllStagesCompleted) && len(steps) > 0 {
+			return steps, nil
+		}
+		if err != nil {
+			return steps, err
+		}
+		steps = append(steps, step)
+	}
+}
+
 func ApproveAndReleaseTurn(ctx context.Context, game *models.Game) (models.Turn, error) {
 	return db.TransactionValue(ctx, func(ctx context.Context) (models.Turn, error) {
 		openTurn, err := findOpenTurn(ctx, game.ID)
@@ -526,7 +542,7 @@ func loadTurnRunSteps(ctx context.Context, run *models.TurnRun) ([]models.TurnRu
 func recordTurnRunOrders(ctx context.Context, run *models.TurnRun) error {
 	store := NewWorldStore(run.GameID, run.TurnNo)
 	gameIDStr := strconv.FormatInt(run.GameID, 10)
-	scratch, err := store.LoadWorld(ctx, gameIDStr)
+	w, err := store.LoadWorld(ctx, gameIDStr)
 	if err != nil {
 		return fmt.Errorf("load world for turn run orders: %w", err)
 	}
@@ -536,12 +552,9 @@ func recordTurnRunOrders(ctx context.Context, run *models.TurnRun) error {
 		return err
 	}
 
-	// Apply active corrections on the scratch copy so default orders see corrected state...
-	if _, err := applyTurnCorrectionsInMemory(ctx, run.GameID, run.TurnNo, spIndex, scratch); err != nil {
-		return err
-	}
-
-	for _, sp := range scratch.Species {
+	// Species without a submitted revision get default orders from the
+	// default_orders stage, after GM corrections have been applied.
+	for _, sp := range w.Species {
 		speciesID, ok := spIndex.idByNo[sp.ID]
 		if !ok {
 			continue
@@ -567,9 +580,6 @@ func recordTurnRunOrders(ctx context.Context, run *models.TurnRun) error {
 		if err == nil && latestRev.WithdrawnAt == nil {
 			revID := latestRev.ID
 			runOrder.OrderRevisionID = &revID
-		} else {
-			body := string(engine.DefaultOrders(scratch, sp))
-			runOrder.DefaultBody = &body
 		}
 
 		if err := model.Create(ctx, &runOrder); err != nil {
@@ -660,10 +670,10 @@ func runEngineTurnStage(ctx context.Context, game *models.Game, run *models.Turn
 	eng := engine.New(store, gameIDStr).WithSeed(seed)
 
 	switch stage.Key {
-	case "locations":
+	case "corrections":
 		w, err := eng.LoadWorld(ctx)
 		if err != nil {
-			return "", fmt.Errorf("load world before locations: %w", err)
+			return "", fmt.Errorf("load world before corrections: %w", err)
 		}
 		spIndex, err := loadSpeciesIndex(ctx, game.ID)
 		if err != nil {
@@ -674,39 +684,51 @@ func runEngineTurnStage(ctx context.Context, game *models.Game, run *models.Turn
 		if err != nil {
 			return "", err
 		}
+		if len(applied) == 0 {
+			return "No active GM corrections to apply.", nil
+		}
 
-		defaultCount, err := appendDefaultOrderNotes(ctx, run, spIndex, w)
+		if err := eng.IngestWorld(ctx, w); err != nil {
+			return "", fmt.Errorf("persist corrections: %w", err)
+		}
+		lines := []string{"Corrections applied:"}
+		for _, line := range applied {
+			lines = append(lines, "  "+line)
+		}
+		return strings.Join(lines, "\n"), nil
+
+	case "default_orders":
+		w, err := eng.LoadWorld(ctx)
+		if err != nil {
+			return "", fmt.Errorf("load world before default orders: %w", err)
+		}
+		spIndex, err := loadSpeciesIndex(ctx, game.ID)
 		if err != nil {
 			return "", err
 		}
 
-		if len(applied) > 0 || defaultCount > 0 {
-			if err := eng.IngestWorld(ctx, w); err != nil {
-				return "", fmt.Errorf("persist pre-locations updates: %w", err)
-			}
+		count, err := generateDefaultOrders(ctx, run, spIndex, w)
+		if err != nil {
+			return "", err
+		}
+		if count == 0 {
+			return "All species submitted orders; no default orders needed.", nil
 		}
 
+		if err := eng.IngestWorld(ctx, w); err != nil {
+			return "", fmt.Errorf("persist default order notes: %w", err)
+		}
+		return fmt.Sprintf("Default orders generated for %d species.", count), nil
+
+	case "locations":
 		if err := eng.RunPhase(ctx, engine.PhaseLocations, nil); err != nil {
 			return "", err
 		}
-
 		after, err := eng.LoadWorld(ctx)
 		if err != nil {
 			return "", fmt.Errorf("load world after locations: %w", err)
 		}
-
-		var lines []string
-		if len(applied) > 0 {
-			lines = append(lines, "Corrections applied:")
-			for _, line := range applied {
-				lines = append(lines, "  "+line)
-			}
-		}
-		if defaultCount > 0 {
-			lines = append(lines, fmt.Sprintf("Default orders generated for %d species.", defaultCount))
-		}
-		lines = append(lines, fmt.Sprintf("Locations phase completed: %d systems updated, %d active locations.", len(after.Systems), len(after.Locations)))
-		return strings.Join(lines, "\n"), nil
+		return fmt.Sprintf("Locations phase completed: %d systems updated, %d active locations.", len(after.Systems), len(after.Locations)), nil
 
 	case "strike_locations":
 		if err := eng.RunPhase(ctx, engine.PhaseStrikeLocs, nil); err != nil {
@@ -791,12 +813,13 @@ func runEngineTurnStage(ctx context.Context, game *models.Game, run *models.Turn
 	}
 }
 
-func appendDefaultOrderNotes(ctx context.Context, run *models.TurnRun, spIndex speciesIndex, w *enginemodel.World) (int, error) {
+func generateDefaultOrders(ctx context.Context, run *models.TurnRun, spIndex speciesIndex, w *enginemodel.World) (int, error) {
 	runOrders, err := model.Query[models.TurnRunOrder]().
 		WhereEq("game_id", run.GameID).
 		WhereEq("turn_no", run.TurnNo).
 		WhereEq("run_no", run.RunNo).
 		WhereNull("order_revision_id").
+		OrderBy("species_id").
 		Get(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("load default turn run orders: %w", err)
@@ -804,17 +827,22 @@ func appendDefaultOrderNotes(ctx context.Context, run *models.TurnRun, spIndex s
 
 	count := 0
 	for _, row := range runOrders {
-		if row.DefaultBody == nil {
-			continue
-		}
 		spNo, ok := spIndex.noByID[row.SpeciesID]
 		if !ok {
 			continue
 		}
-		if sp := w.SpeciesByNumber(spNo); sp != nil {
-			sp.Log = append(sp.Log, defaultOrdersNote...)
-			count++
+		sp := w.SpeciesByNumber(spNo)
+		if sp == nil {
+			continue
 		}
+
+		body := string(engine.DefaultOrders(w, sp))
+		row.DefaultBody = &body
+		if err := model.Save(ctx, &row); err != nil {
+			return 0, fmt.Errorf("save default orders for species %d: %w", spNo, err)
+		}
+		sp.Log = append(sp.Log, defaultOrdersNote...)
+		count++
 	}
 	return count, nil
 }

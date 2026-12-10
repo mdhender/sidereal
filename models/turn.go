@@ -25,9 +25,19 @@ type TurnStage struct {
 
 var TurnStages = []TurnStage{
 	{
+		Key:         "corrections",
+		Label:       "GM Corrections",
+		Description: "Apply active GM corrections to species before the turn runs.",
+	},
+	{
+		Key:         "default_orders",
+		Label:       "Default Orders",
+		Description: "Generate default orders for species that did not submit orders.",
+	},
+	{
 		Key:         "locations",
 		Label:       "Locations",
-		Description: "Apply GM corrections, recompute economic efficiency, and rebuild the locations index.",
+		Description: "Recompute economic efficiency and rebuild the locations index.",
 	},
 	{
 		Key:         "combat",

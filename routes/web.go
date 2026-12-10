@@ -21,6 +21,7 @@ import (
 	"app/handlers/gameturnreleases"
 	"app/handlers/gameturnreports"
 	"app/handlers/gameturns"
+	"app/handlers/gameturnstageruns"
 	"app/handlers/gameturnstages"
 	"app/handlers/gameusers"
 	"app/handlers/impersonations"
@@ -82,6 +83,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 		route.Post("/games/{game}/turns/lock", gameturnlocks.Store).Name("games.turns.lock.store")
 		route.Delete("/games/{game}/turns/lock", gameturnlocks.Destroy).Name("games.turns.lock.destroy")
 		route.Post("/games/{game}/turns/stages", gameturnstages.Store).Name("games.turns.stages.store")
+		route.Post("/games/{game}/turns/stages/all", gameturnstageruns.Store).Name("games.turns.stages.all.store")
 		route.Post("/games/{game}/turns/release", gameturnreleases.Store).Name("games.turns.release.store")
 		route.Get("/games/{game}/turns/{turnNo}/reports/{species}", gameturnreports.Show).Name("games.turns.reports.show")
 
