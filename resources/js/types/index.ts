@@ -27,7 +27,7 @@ export type Invitation = {
     accepted_at: string | null;
     created_at: string;
     updated_at: string;
-    inviter?: User;
+    inviter?: User | null;
 };
 
 export type Game = {
@@ -46,7 +46,7 @@ export type Game = {
     created_by: number;
     created_at: string;
     updated_at: string;
-    creator?: User;
+    creator?: User | null;
 };
 
 export type GalaxyWorkflowState = 'unconfigured' | 'configured' | 'preview' | 'committed' | 'launched';

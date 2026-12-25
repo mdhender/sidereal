@@ -87,6 +87,8 @@ var TurnStages = []TurnStage{
 }
 
 type TurnRun struct {
+	model.Model
+
 	ID             int64         `json:"id"`
 	GameID         int64         `json:"game_id"`
 	TurnNo         int           `json:"turn_no"`
@@ -104,6 +106,8 @@ type TurnRun struct {
 }
 
 type TurnRunStep struct {
+	model.Model
+
 	ID        int64      `json:"id"`
 	GameID    int64      `json:"game_id"`
 	TurnNo    int        `json:"turn_no"`
@@ -119,6 +123,8 @@ type TurnRunStep struct {
 }
 
 type TurnRunOrder struct {
+	model.Model
+
 	ID              int64     `json:"id"`
 	GameID          int64     `json:"game_id"`
 	TurnNo          int       `json:"turn_no"`
@@ -131,6 +137,8 @@ type TurnRunOrder struct {
 }
 
 type TurnCorrection struct {
+	model.Model
+
 	ID        int64     `json:"id"`
 	GameID    int64     `json:"game_id"`
 	TurnNo    int       `json:"turn_no"`

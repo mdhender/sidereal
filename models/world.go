@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/model"
 )
 
 const (
@@ -24,6 +25,8 @@ const (
 )
 
 type Species struct {
+	model.Model
+
 	ID        int64     `json:"id"`
 	GameID    int64     `json:"game_id"`
 	UserID    *int64    `json:"user_id"`
@@ -143,6 +146,8 @@ func EditSpecies(game *Game, species *Species) auth.Ability[User] {
 }
 
 type Turn struct {
+	model.Model
+
 	ID              int64      `json:"id"`
 	GameID          int64      `json:"game_id"`
 	TurnNo          int        `json:"turn_no"`

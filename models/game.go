@@ -41,6 +41,8 @@ func (r GameRole) IsValid() bool {
 }
 
 type Game struct {
+	model.Model
+
 	ID                int64      `json:"id"`
 	Name              string     `json:"name"`
 	Description       *string    `json:"description"`
@@ -75,6 +77,8 @@ func (g *Game) CanModifyGalaxy() bool {
 }
 
 type GameUser struct {
+	model.Model
+
 	ID        int64     `json:"id"`
 	GameID    int64     `json:"game_id"`
 	UserID    int64     `json:"user_id"`

@@ -8,9 +8,12 @@ import (
 	"time"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/model"
 )
 
 type Invitation struct {
+	model.Model
+
 	ID         int64      `json:"id"`
 	Email      string     `json:"email"`
 	Role       Role       `json:"role"`

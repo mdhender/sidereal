@@ -5,9 +5,12 @@ import (
 	"time"
 
 	"go.laravel.com/auth"
+	"go.laravel.com/model"
 )
 
 type OrderRevision struct {
+	model.Model
+
 	ID          int64      `json:"id"`
 	GameID      int64      `json:"game_id"`
 	TurnNo      int        `json:"turn_no"`
@@ -22,6 +25,8 @@ type OrderRevision struct {
 }
 
 type Order struct {
+	model.Model
+
 	ID              int64     `json:"id"`
 	OrderRevisionID int64     `json:"order_revision_id"`
 	Phase           string    `json:"phase"`
