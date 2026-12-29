@@ -4,10 +4,15 @@ This guide covers deploying Sidereal Dominion to a DigitalOcean Ubuntu droplet r
 
 ## Architecture Overview
 
-- **Single Go binary**: Views (`resources/views/`), migrations, seeders, and schema dumps are compiled into the `app` binary.
-- **Frontend assets**: Built locally with `npm run build` into `public/build/` and synced to the server. `INERTIA_SSR=false`, so Node is not needed on the server.
-- **Database**: Pure-Go SQLite (`modernc.org/sqlite`) stored at `/opt/sidereal/storage/database.sqlite`—no CGO or external database server required.
-- **Isolation**: Sidereal runs under its own system user (`sidereal`), its own directory (`/opt/sidereal`), its own `systemd` service (`sidereal.service`), and its own loopback port (e.g., `127.0.0.1:8001`), behind a separate site block in `/etc/caddy/Caddyfile`.
+- **Single Go binary**:
+  Views (`resources/views/`), migrations, seeders, and schema dumps are compiled into the `app` binary.
+- **Frontend assets**:
+  Built locally with `npm run build` into `public/build/` and synced to the server.
+  `INERTIA_SSR=false`, so Node is not needed on the server.
+- **Database**:
+  Pure-Go SQLite (`modernc.org/sqlite`) stored at `/opt/sidereal/storage/database.sqlite`—no CGO or external database server required.
+- **Isolation**:
+  Sidereal runs under its own system user (`sidereal`), its own directory (`/opt/sidereal`), its own `systemd` service (`sidereal.service`), and its own loopback port (e.g., `127.0.0.1:8001`), behind a separate site block in `/etc/caddy/Caddyfile`.
 - **Proxy headers**: `bootstrap/app.go` trusts `127.0.0.1` and `::1`, so Caddy's `X-Forwarded-*` headers preserve client IPs and `https://` URL generation.
 
 ---
@@ -23,7 +28,8 @@ sudo ss -tlnp
 cat /etc/caddy/Caddyfile
 ```
 
-The examples below assume port `8001` is free. Substitute another unused loopback port if needed.
+The examples below assume port `8001` is free.
+Substitute another unused loopback port if needed.
 
 ### 2. Create the `sidereal` user and directory
 
@@ -241,7 +247,8 @@ sudo systemctl start sidereal
   sudo journalctl -u caddy -n 50 --no-pager
   ```
 - **Queue workers & scheduler (future)**:
-  Currently `jobs/jobs.go` has no queued jobs and `commands/schedule.go` only has the starter `inspire` command. When you add production queued jobs or scheduled tasks:
+  Currently `jobs/jobs.go` has no queued jobs and `commands/schedule.go` only has the starter `inspire` command.
+  When you add production queued jobs or scheduled tasks:
   - Add a `sidereal-queue.service` systemd unit running `ExecStart=/opt/sidereal/app queue:work`, and run `sudo -u sidereal ./app queue:restart` after replacing the binary on deploys.
   - Add a cron entry for the `sidereal` user:
     ```cron
